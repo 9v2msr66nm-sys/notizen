@@ -31,6 +31,7 @@ const ICON = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  txt: '<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4M8 9h8M8 12h8M8 15h5"/>',
 };
 const ic = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -231,11 +232,12 @@ async function start() {
   }
   setNotes(notes);
   for (const n of S.notes) if ((n.bilder || []).some(b => b.b) || (n.audio || []).length) await blobUrlsLaden(n);
-  window.addEventListener('hashchange', () => {
+  window.addEventListener('popstate', e => { S.route = (e.state && e.state.r) || '#/'; routeGeaendert(); });
+  S.routeFn = () => {
     const p = teile(); if (S.notizUndo && !(p[0] === 'n' && p[1] === S.notizUndo.id)) S.notizUndo = null;
     if (S.geloescht && p.length) S.geloescht = null;
     S.sheet = null; S.tagInput = false; S.newRub = false; S.delConfirm = false; S.foto = null;
-    if (S.player) { S.player.audio.pause(); S.player = null; } render(); });
+    if (S.player) { S.player.audio.pause(); S.player = null; } render(); };
   render();
 }
 async function startnotizenLaden() {
@@ -269,12 +271,19 @@ async function speichern(n) {
 async function rubrikenSpeichern() { await DB.put('meta', { k: 'rubriken', v: S.rubriken }); }
 
 // ---------- Navigation ----------
-const teile = () => (location.hash.slice(1) || '/').split('/').filter(Boolean).map(decodeURIComponent);
-function geh(h) { location.hash = h; }
+// Die Adresse oben bleibt immer gleich. Wechselt sie (z.B. #/neu), fragt das iPhone
+// in der Home-Bildschirm-App jedes Mal neu nach dem Mikrofon. Darum merkt sich die App
+// die aktuelle Seite selbst (S.route) statt in der Adresse.
+const ADRESSE = location.pathname + location.search;
+S.route = location.hash || '#/';
+history.replaceState({ r: S.route }, '', ADRESSE);
+const teile = () => (S.route.slice(1) || '/').split('/').filter(Boolean).map(decodeURIComponent);
+function routeGeaendert() { if (S.routeFn) S.routeFn(); }
+function geh(h) { S.route = h; S.hatteNavigation = true; history.pushState({ r: h }, '', ADRESSE); routeGeaendert(); }
+function ersetze(h) { S.route = h; history.replaceState({ r: h }, '', ADRESSE); routeGeaendert(); }
 function zurueck(fallback = '#/') {
-  if (history.length > 1 && S.hatteNavigation) history.back(); else geh(fallback);
+  if (S.hatteNavigation && history.state && history.state.r !== '#/') history.back(); else ersetze(fallback);
 }
-window.addEventListener('hashchange', () => { S.hatteNavigation = true; }, { once: true });
 
 // ---------- Darstellung ----------
 function render() {
@@ -406,10 +415,12 @@ function viewEdit(id) {
       <button class="txtbtn b" data-act="save">Fertig</button></div></header>
     <input class="ed-t" id="et" placeholder="Titel, z.B. Film. Szene am Bahnhof" value="${esc(e.title)}" autocomplete="off">
     <textarea class="ed-x" id="ex" placeholder="Text">${esc(e.text)}</textarea>
+    ${ocrHtml()}
     <div class="tools">
       <button class="btn sm" data-act="rec" data-v="diktat">${ic('mic')}Sprechen</button>
       <label class="btn sm">${ic('cam')}Foto<input type="file" accept="image/*" capture="environment" class="efile"></label>
       <label class="btn sm">${ic('pics')}Bilder<input type="file" accept="image/*" multiple class="efile"></label>
+      ${e.bilder.length ? `<button class="btn sm" data-act="ocrall">${ic('txt')}Text erkennen</button>` : ''}
     </div>
     ${e.audio.length ? `<div class="k mt">Tonaufnahmen</div>${audioHtml(e.audio, true)}` : ''}
     ${e.bilder.length ? `<div class="k mt">Fotos</div>
@@ -442,7 +453,7 @@ function editBinden() {
   x.addEventListener('input', () => { tippen(); S.edit.text = x.value; x.style.height = 'auto'; x.style.height = Math.max(180, x.scrollHeight) + 'px'; });
   x.style.height = Math.max(180, x.scrollHeight) + 'px';
   document.querySelectorAll('.efile').forEach(f => f.addEventListener('change', async () => {
-    const neu = await fotosLesen(f.files); if (neu.length) { merken(); S.edit.bilder.push(...neu); } render();
+    const neu = await fotosLesen(f.files); f.value = ''; if (neu.length) { merken(); S.edit.bilder.push(...neu); } render(); if (neu.length) textErkennen(neu);
   }));
   if (!S.edit.id && !S.edit.title && !S.edit.text) t.focus();
 }
@@ -480,7 +491,7 @@ async function editSpeichern() {
     { title: e.title.trim(), text: e.text.replace(/\s+$/, ''), rubrik: e.rubrik || null, bilder, audio, updated: Date.now() });
   await speichern(n);
   S.edit = null;
-  if (alt) zurueck(); else location.replace('#/n/' + encodeURIComponent(id));
+  if (alt) zurueck(); else ersetze('#/n/' + encodeURIComponent(id));
 }
 
 
@@ -489,12 +500,13 @@ async function editSpeichern() {
 function merken() {
   const e = S.edit; if (!e) return;
   e.verlauf = e.verlauf || [];
-  e.verlauf.push({ title: e.title, text: e.text, rubrik: e.rubrik, manuell: e.manuell, bilder: e.bilder.slice(), audio: e.audio.slice() });
+  e.verlauf.push({ title: e.title, text: e.text, rubrik: e.rubrik, manuell: e.manuell, bilder: e.bilder.slice(), audio: e.audio.slice(), ocrListe: e.ocr ? e.ocr.liste.slice() : null });
   if (e.verlauf.length > 100) e.verlauf.shift();
 }
 function editRueckgaengig() {
   const e = S.edit; if (!e || !e.verlauf || !e.verlauf.length) return;
-  Object.assign(e, e.verlauf.pop()); e.tipp = 0; render();
+  const st = e.verlauf.pop(); const ol = st.ocrListe; delete st.ocrListe;
+  Object.assign(e, st); if (e.ocr && ol) { e.ocr.liste = ol; e.ocr.hinweis = ''; } e.tipp = 0; render();
 }
 // In der Notiz: Schlagwörter und Rubrik
 function notizMerken(n) { S.notizUndo = { id: n.id, daten: structuredClone(nurDaten(n)) }; }
@@ -517,7 +529,7 @@ async function fotosLesen(files) {
   for (const file of files) {
     try {
       const full = await verkleinern(file, 1600, .84), th = await verkleinern(file, 360, .8);
-      out.push({ neu: true, full, th, url: URL.createObjectURL(th) });
+      out.push({ neu: true, full, th, url: URL.createObjectURL(th), datei: file });
     } catch (err) { /* Bild nicht lesbar */ }
   }
   return out;
@@ -529,7 +541,109 @@ document.addEventListener('change', async ev => {
   if (!bilder.length) return;
   S.edit = { id: null, title: '', text: '', rubrik: null, manuell: false, bilder, audio: [] };
   S.homeScroll = window.scrollY; geh('#/neu');
+  textErkennen(bilder);
 });
+
+// ---------- Text auf Fotos erkennen ----------
+// Läuft ganz auf dem Gerät (Programm «Tesseract»). Alle Dateien dafür liegen im Ordner ocr/ bei der App.
+// Es geht kein Bild und kein Text an einen fremden Server. Beim ersten Mal lädt die App etwa 8 MB nach,
+// danach geht es auch ohne Internet.
+let ocrWorker = null;
+function skriptLaden(src) {
+  return new Promise((ok, fehler) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fehler; document.head.appendChild(s); });
+}
+function ocrStarten() {
+  if (!ocrWorker) ocrWorker = (async () => {
+    if (!window.Tesseract) await skriptLaden('ocr/tesseract.min.js');
+    const basis = new URL('ocr/', location.href).href;
+    return Tesseract.createWorker(['deu', 'eng'], 1, {
+      workerPath: basis + 'worker.min.js', corePath: basis, langPath: basis, gzip: true, workerBlobURL: false,
+      logger: m => { const o = S.edit && S.edit.ocr; if (!o || !o.laeuft) return;
+        const st = m.status === 'recognizing text' ? 'liest' : 'laedt';
+        if (st !== o.phase) { o.phase = st; ocrZeigen(); } },
+    });
+  })().catch(e => { ocrWorker = null; throw e; });
+  return ocrWorker;
+}
+async function ocrBild(b) {
+  // Am besten das ursprüngliche Foto in guter Auflösung, bei zugeschnittenen Fotos den Ausschnitt.
+  if (b.datei && !b.e) return verkleinern(b.datei, 2600, .9);
+  if (b.full instanceof Blob) return b.full;
+  if (b.b) { const r = await DB.get('blobs', b.b); if (r) return r.blob; }
+  if (typeof b.full === 'string') return b.full;
+  return null;
+}
+function ocrText(data) {
+  // Nur Absätze, die sicher erkannt sind. Auf Fotos von Werken findet das Programm sonst oft Fantasie-Buchstaben.
+  const abs = [];
+  for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) {
+    const w = (pa.lines || []).flatMap(l => l.words || []);
+    const gut = w.filter(x => x.confidence >= 55 && /[A-Za-zÄÖÜäöüÉéÈèÀà]{2,}/.test(x.text));
+    if (gut.length < 2 || gut.length / Math.max(1, w.length) < .6 || pa.confidence < 55) continue;
+    let t = (pa.lines || []).map(l => l.text.trim()).join('\n');
+    t = t.replace(/([a-zäöüß])[-¬]\n([a-zäöüß])/g, '$1$2').replace(/\s*\n\s*/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+    if (t) abs.push(t);
+  }
+  return abs.join('\n\n');
+}
+async function textErkennen(bilder) {
+  const e = S.edit; if (!e) return;
+  e.ocr = e.ocr || { liste: [], laeuft: false, warte: [], leer: 0, gelesen: new Set() };
+  const o = e.ocr;
+  const neu = bilder.filter(b => !o.warte.includes(b) && !o.gelesen.has(b));
+  o.hinweis = neu.length ? '' : 'Alle Fotos sind schon gelesen.';
+  o.warte.push(...neu);
+  if (o.laeuft || !neu.length) { ocrZeigen(); return; }
+  o.laeuft = true; o.fehler = ''; o.leer = 0; o.fertig = 0; o.phase = ocrWorker ? 'liest' : 'laedt'; ocrZeigen();
+  try {
+    const w = await ocrStarten();
+    while (o.warte.length && S.edit === e) {
+      const b = o.warte[0]; ocrZeigen();
+      const quelle = await ocrBild(b);
+      let text = '';
+      if (quelle) { const r = await w.recognize(quelle, {}, { text: true, blocks: true }); text = ocrText(r.data); }
+      o.warte.shift(); o.fertig++; o.gelesen.add(b);
+      if (text) o.liste.push({ k: uid(), bild: b, url: b.url || bildUrl(b, false), text }); else o.leer++;
+      ocrZeigen();
+    }
+  } catch (err) {
+    o.fehler = navigator.onLine ? 'Die Texterkennung hat nicht geklappt. Bitte nochmals «Text erkennen» antippen.'
+      : 'Die Texterkennung braucht beim ersten Mal Internet. Danach geht sie auch ohne.';
+    o.warte = [];
+  }
+  o.laeuft = false;
+  if (S.edit === e) ocrZeigen();
+}
+function ocrHtml() {
+  const o = S.edit && S.edit.ocr; if (!o) return '<div id="ocrbox"></div>';
+  let h = '';
+  if (o.laeuft) {
+    const gesamt = o.fertig + o.warte.length;
+    h += `<div class="sugline">${o.phase === 'laedt' ? 'Texterkennung wird geladen …' : `Text wird erkannt … Bild ${Math.min(o.fertig + 1, gesamt)} von ${gesamt}`}</div>`;
+  }
+  if (o.liste.length) {
+    h += `<div class="ocr"><div class="ocr-kopf"><span class="k">Erkannter Text</span>
+      ${o.liste.length > 1 ? `<button data-act="ocrnimm" data-k="alle">Alles übernehmen</button>` : ''}</div>
+      ${o.liste.map(r => `<div class="ocr-r"><img src="${esc(r.url)}" alt="">
+        <div class="ocr-t"><p>${esc(r.text).replace(/\n\n/g, '</p><p>')}</p>
+        <div class="ocr-b"><button data-act="ocrnimm" data-k="${r.k}">Übernehmen</button><button data-act="ocrweg" data-k="${r.k}">Weg</button></div></div></div>`).join('')}
+    </div>`;
+  }
+  if (!o.laeuft && o.leer) h += `<p class="small" style="margin-top:8px">Auf ${o.leer === 1 ? 'einem Bild' : o.leer + ' Bildern'} hat die App keinen Text gefunden.</p>`;
+  if (o.fehler || o.hinweis) h += `<p class="small" style="margin-top:8px">${esc(o.fehler || o.hinweis)}</p>`;
+  return `<div id="ocrbox">${h}</div>`;
+}
+function ocrZeigen() { const el = $('#ocrbox'); if (el) el.outerHTML = ocrHtml(); }
+function ocrUebernehmen(k) {
+  const o = S.edit.ocr; const nimm = k === 'alle' ? o.liste.slice() : o.liste.filter(r => r.k === k);
+  if (!nimm.length) return;
+  merken();
+  const neu = nimm.map(r => r.text).join('\n\n');
+  S.edit.text = S.edit.text.replace(/\s+$/, '') + (S.edit.text.trim() ? '\n\n' : '') + neu;
+  o.liste = o.liste.filter(r => !nimm.includes(r)); o.leer = 0;
+  render();
+}
+function ocrWeg(k) { const o = S.edit.ocr; o.liste = o.liste.filter(r => r.k !== k); render(); }
 
 // ---------- Tonaufnahmen ----------
 const zeit = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -900,7 +1014,7 @@ document.addEventListener('click', async ev => {
         S.geloescht = { note: alt, blobs };
         const weg = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).concat((alt.audio || []).map(a => a.a)).filter(Boolean);
         await DB.del('notes', id); if (weg.length) await DB.del('blobs', weg);
-        S.notes = S.notes.filter(x => x.id !== id); S.byId.delete(id); S.edit = null; S.delConfirm = false; location.replace('#/'); }
+        S.notes = S.notes.filter(x => x.id !== id); S.byId.delete(id); S.edit = null; S.delConfirm = false; ersetze('#/'); }
       break;
     case 'popt': {
       const k = el.dataset.k; S.print[k] = k === 'np' ? v === 'true' : v;
@@ -914,6 +1028,9 @@ document.addEventListener('click', async ev => {
     case 'play': { const e2 = !!el.dataset.e; const liste = e2 ? S.edit.audio : n.audio; abspielen(liste, +el.dataset.i, (e2 ? 'e' : 'n') + el.dataset.i); break; }
     case 'audiorm': merken(); S.edit.audio.splice(+el.dataset.i, 1); render(); break;
     case 'fotoedit': fotoOeffnen(+el.dataset.i); break;
+    case 'ocrall': textErkennen(S.edit.bilder); break;
+    case 'ocrnimm': ocrUebernehmen(el.dataset.k); break;
+    case 'ocrweg': ocrWeg(el.dataset.k); break;
     case 'ferot': S.foto.rot = (S.foto.rot + 90) % 360; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;
     case 'feauto': try { S.foto.crop = raenderFinden(S.foto.img, S.foto.rot); } catch (e) { S.foto.fehler = 'Die Ränder lassen sich bei diesem Bild nicht automatisch finden. Bitte die Ecken ziehen.'; } render(); break;
     case 'fereset': S.foto.rot = 0; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Notizen</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Notizen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/notizen-180.png">
+<link rel="icon" href="icons/notizen.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style id="pagesize">@page { size: A4; margin: 18mm 20mm; }</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="print"></div>
+<script src="app.js"></script>
+<script>
+  // Offline-Speicher: Die App funktioniert auch ohne Netz, z.B. im Kino.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

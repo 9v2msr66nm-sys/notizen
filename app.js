@@ -31,6 +31,18 @@ const ICON = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  search: '<circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M5 6v.01M5 12v.01M5 18v.01"/>',
+  settings: '<path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37 1 .608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/>',
+  chevL: '<path d="M15 6l-6 6 6 6"/>',
+  chevR: '<path d="M9 6l6 6-6 6"/>',
+  chevD: '<path d="M6 9l6 6 6-6"/>',
+  chevU: '<path d="M6 15l6-6 6 6"/>',
+  arrowD: '<path d="M12 5v14M18 13l-6 6M6 13l6 6"/>',
+  arrowU: '<path d="M12 19V5M18 11l-6-6M6 11l6-6"/>',
+  filter: '<path d="M4 4h16v2.172a2 2 0 0 1-.586 1.414L15 12v7l-6 2v-8.5L4.52 7.572A2 2 0 0 1 4 6.227V4z"/>',
+  pencil: '<path d="M4 20h4L18.5 9.5a2.828 2.828 0 1 0-4-4L4 16v4"/><path d="M13.5 6.5l4 4"/>',
   txt: '<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4M8 9h8M8 12h8M8 15h5"/>',
 };
 const ic = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
@@ -77,6 +89,8 @@ const S = {
   q: '', rub: null, limit: 80, homeScroll: 0,
   sheet: null, edit: null, lb: null, tagInput: false, newRub: false, delConfirm: false,
   print: Object.assign({ fmt: 'A4', schrift: 'klein', bild: 'klein', np: false }, JSON.parse(localStorage.getItem('druck') || '{}')),
+  look: Object.assign({ theme: 'auto', ansicht: 'liste', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
+  filter: { rubriken: [], tags: [], mit: [], jahre: [] }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
   urls: new Map(), lastSearchMs: null, speicherHinweis: '', rec: null, foto: null, player: null, notizUndo: null, geloescht: null,
 };
 
@@ -294,16 +308,21 @@ function render() {
   else if (p[0] === 'e' && S.byId.has(p[1])) html = viewEdit(p[1]);
   else if (p[0] === 'neu') html = viewEdit(null);
   else if (p[0] === 'druck') html = viewDruck(p);
+  else if (p[0] === 'filter') html = viewFilter();
+  else if (p[0] === 'einstellungen') html = viewEinstellungen(p[1]);
   else html = viewHome();
   app.innerHTML = html + sheetHtml() + lbHtml() + recHtml() + fotoHtml();
   nachRender(p);
 }
 function nachRender(p) {
-  if (!p.length || !['n', 'e', 'neu', 'druck'].includes(p[0])) {
+  if (!p.length) {
     listeRendern();
-    const q = $('#q'); if (q) q.addEventListener('input', () => { S.q = q.value; S.limit = 80; listeRendern(); });
+    const q = $('#q'); if (q) { q.addEventListener('input', () => { S.q = q.value; S.limit = 80; listeRendern(); }); if (S.sucheFokus) { S.sucheFokus = false; q.focus(); } }
     requestAnimationFrame(() => window.scrollTo(0, S.homeScroll));
-  } else window.scrollTo(0, 0);
+  } else if (!S.keinScroll) window.scrollTo(0, 0);
+  S.keinScroll = false;
+  const um = $('#umb'); if (um) { um.focus(); um.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); um.blur(); } });
+    um.addEventListener('blur', () => umbenennenFertig(um.value)); }
   if (p[0] === 'druck') vorschauSkalieren();
   if (p[0] === 'e' || p[0] === 'neu') editBinden();
   if (S.foto) fotoBinden();
@@ -312,20 +331,23 @@ function nachRender(p) {
 }
 
 function viewHome() {
-  const zahl = r => S.notes.filter(n => n.rubrik === r).length;
-  const chips = [`<button class="ch ${!S.rub ? 'on' : ''}" data-act="rub" data-v="">Alle <span class="n">${S.notes.length}</span></button>`]
-    .concat(S.rubriken.map(r => `<button class="ch ${S.rub === r ? 'on' : ''}" data-act="rub" data-v="${esc(r)}">${esc(r)} <span class="n">${zahl(r)}</span></button>`));
-  const ohne = S.notes.filter(n => !n.rubrik).length;
-  if (ohne) chips.push(`<button class="ch ${S.rub === '∅' ? 'on' : ''}" data-act="rub" data-v="∅">Ohne Rubrik <span class="n">${ohne}</span></button>`);
+  const bub = blasen(), nf = bub.length;
+  const ans = S.look.ansicht;
+  const eineRubrik = S.filter.rubriken.length === 1 && S.filter.rubriken[0] !== '∅' ? S.filter.rubriken[0] : null;
   return `<div class="view v-home">
-    <header class="top"><span class="ttl big">Notizen</span>
-      <div class="grp"><button class="ib" data-act="neu" aria-label="Neue Notiz schreiben">${ic('plus')}</button>
-      <button class="ib" data-act="menu" aria-label="Mehr">${ic('more')}</button></div></header>
+    <header class="top">
+      <button class="ib" data-act="neu" aria-label="Neue Notiz schreiben">${ic('plus')}</button>
+      <span class="grp">
+        <button class="ib" data-act="suche" aria-label="Suchen">${ic('search')}</button>
+        <button class="ib fbtn" data-act="go" data-h="#/filter" aria-label="Filter${nf ? `, ${nf} aktiv` : ''}">${ic('filter')}${nf ? `<span class="badge">${nf}</span>` : ''}</button>
+        <button class="ib" data-act="ansicht" aria-label="Ansicht wechseln, jetzt ${ans === 'bilder' ? 'Bilder' : 'Liste'}">${ic(ans === 'bilder' ? 'grid' : 'list')}</button>
+        <button class="ib" data-act="go" data-h="#/einstellungen" aria-label="Einstellungen">${ic('settings')}</button>
+      </span></header>
     ${S.speicherHinweis ? `<p class="small hint">${esc(S.speicherHinweis)}</p>` : ''}
-    <div class="srch"><input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
-    <div class="bubs">${chips.join('')}</div>
-    ${S.rub && S.rub !== '∅' ? `<div class="rhead"><span class="k" style="margin:0">Rubrik ${esc(S.rub)}</span>
-      <button class="btn sm" data-act="go" data-h="#/druck/r/${encodeURIComponent(S.rub)}">${ic('print')}Rubrik drucken</button></div>` : ''}
+    ${S.sucheOffen || S.q ? `<div class="srch"><input id="q" type="search" placeholder="Titel, Text, Schlagwort …" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"><button class="txtbtn" data-act="suchezu">Abbrechen</button></div>` : ''}
+    ${nf ? `<div class="bubs">${bub.map((x, i) => `<button class="bub" data-act="fweg" data-i="${i}" aria-label="Filter ${esc(x.label)} entfernen">${esc(x.label)} ${ic('x', 'xs')}</button>`).join('')}</div>` : ''}
+    ${eineRubrik ? `<div class="rhead"><span class="k" style="margin:0">Rubrik ${esc(eineRubrik)}</span>
+      <button class="btn sm" data-act="go" data-h="#/druck/r/${encodeURIComponent(eineRubrik)}">${ic('print')}Rubrik drucken</button></div>` : ''}
     <div id="list"></div>
   </div>
   ${S.geloescht ? `<div class="toast">Notiz «${esc(anzeigeTitel(S.geloescht.note))}» gelöscht<button data-act="gundo">Rückgängig</button></div>` : ''}
@@ -335,34 +357,211 @@ function viewHome() {
     <label class="dk">${ic('pics')}Bilder<input type="file" accept="image/*" multiple data-neu="bilder"></label>
   </div>`;
 }
+
+// ---------- Filter und Sortieren (wie in der Buch-App) ----------
+const SORTS = [['erstellt', 'Erstellt'], ['bearbeitet', 'Zuletzt bearbeitet'], ['titel', 'Titel'], ['rubrik', 'Rubrik']];
+const MIT = [['fotos', 'Mit Fotos'], ['ton', 'Mit Ton'], ['text', 'Nur Text']];
+const jahrVon = n => String(new Date(n.created).getFullYear());
+function lookSpeichern() { localStorage.setItem('notizen-look', JSON.stringify(S.look)); lookAnwenden(); }
+function lookAnwenden() {
+  const t = S.look.theme; if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+}
+function gefiltert(arr = S.notes) {
+  const f = S.filter;
+  return arr.filter(n =>
+    (!f.rubriken.length || f.rubriken.includes(n.rubrik || '∅')) &&
+    (!f.tags.length || (n.tags || []).some(t => f.tags.includes(t))) &&
+    (!f.jahre.length || f.jahre.includes(jahrVon(n))) &&
+    (!f.mit.length || f.mit.some(m => m === 'fotos' ? (n.bilder || []).length : m === 'ton' ? (n.audio || []).length
+      : !(n.bilder || []).length && !(n.audio || []).length)));
+}
+function sortiert(arr) {
+  const { by, dir } = S.look.sort; const r = dir === 'asc' ? 1 : -1;
+  const titel = n => norm(anzeigeTitel(n));
+  const f = {
+    erstellt: (a, b) => a.created - b.created,
+    bearbeitet: (a, b) => (a.updated || a.created) - (b.updated || b.created),
+    titel: (a, b) => titel(a).localeCompare(titel(b), 'de'),
+    rubrik: (a, b) => (a.rubrik ? 0 : 1) - (b.rubrik ? 0 : 1) || (a.rubrik || '').localeCompare(b.rubrik || '', 'de') || b.created - a.created,
+  }[by] || ((a, b) => a.created - b.created);
+  return arr.slice().sort((a, b) => by === 'rubrik' ? f(a, b) * (a.rubrik && b.rubrik && a.rubrik !== b.rubrik ? r : 1) : f(a, b) * r);
+}
+function blasen() {
+  const f = S.filter, out = [];
+  f.rubriken.forEach(v => out.push({ g: 'rubriken', v, label: v === '∅' ? 'Ohne Rubrik' : v }));
+  f.tags.forEach(v => out.push({ g: 'tags', v, label: v }));
+  f.mit.forEach(v => out.push({ g: 'mit', v, label: MIT.find(m => m[0] === v)[1] }));
+  f.jahre.forEach(v => out.push({ g: 'jahre', v, label: v }));
+  return out;
+}
+function tagZahlen(arr = S.notes) {
+  const m = new Map(); for (const n of arr) for (const t of n.tags || []) m.set(t, (m.get(t) || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'de'));
+}
+function zaehlText() {
+  const n = gefiltert().length, alle = S.notes.length;
+  return n === alle ? `Alle ${alle} ${alle === 1 ? 'Notiz' : 'Notizen'}` : `${n} von ${alle} Notizen`;
+}
+function viewFilter() {
+  const f = S.filter, so = S.look.sort;
+  const pfeil = d => ic(d === 'desc' ? 'arrowD' : 'arrowU', 'xs');
+  const chip = (g, v, l) => `<button class="ch${f[g].includes(v) ? ' on' : ''}" data-act="fwahl" data-g="${g}" data-v="${esc(v)}">${esc(l)}</button>`;
+  const tz = tagZahlen();
+  const tagsGezeigt = S.tagsOffen ? tz.map(x => x[0]) : [...new Set([...f.tags, ...tz.slice(0, 8).map(x => x[0])])];
+  const rest = tz.length - tagsGezeigt.length;
+  const jahre = [...new Set(S.notes.map(jahrVon))].sort().reverse();
+  const ohne = S.notes.some(n => !n.rubrik);
+  return `<div class="view">
+    <header class="top"><button class="txtbtn" data-act="freset">Zurücksetzen</button>
+      <button class="txtbtn b" data-act="back">Fertig</button></header>
+    <button class="sortbtn" data-act="sortauf" aria-expanded="${S.sortOffen}">
+      <span><span class="k">Sortieren</span><span class="sortv">${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${pfeil(so.dir)}</span></span>${ic(S.sortOffen ? 'chevU' : 'chevD', 'sm')}
+    </button>
+    ${S.sortOffen ? `<div class="sortlist">${SORTS.map(([k, l]) => `<button class="row" data-act="sort" data-v="${k}"><span${k === so.by ? ' class="b"' : ''}>${l}</span>${k === so.by ? pfeil(so.dir) : ''}</button>`).join('')}</div>` : ''}
+    <div class="fk">Rubrik</div>
+    <div class="chips">${S.rubriken.map(r => chip('rubriken', r, r)).join('')}${ohne ? chip('rubriken', '∅', 'Ohne Rubrik') : ''}</div>
+    ${tz.length ? `<div class="fk">Schlagwörter</div>
+    <div class="chips">${tagsGezeigt.map(t => chip('tags', t, t)).join('')}${rest > 0 ? `<button class="ch" data-act="tagsauf">+ ${rest}</button>` : ''}</div>` : ''}
+    <div class="fk">Enthält</div>
+    <div class="chips">${MIT.map(([v, l]) => chip('mit', v, l)).join('')}</div>
+    ${jahre.length > 1 ? `<div class="fk">Jahr</div><div class="chips">${jahre.map(j => chip('jahre', j, j)).join('')}</div>` : ''}
+    <div class="foot">${zaehlText()}</div>
+  </div>`;
+}
+
+// ---------- Einstellungen ----------
+function viewEinstellungen(teil) {
+  if (teil === 'rubriken' || teil === 'schlagwoerter') return viewVerwalten(teil);
+  if (teil === 'import') return viewImport();
+  const lk = S.look;
+  const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${lk[k] === v ? 'on' : ''}" data-act="look" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const test = S.notes.filter(n => n.test).length;
+  return `<div class="view">
+    <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
+      <span class="ttl">Einstellungen</span><span class="ib"></span></header>
+    <div class="k">Erscheinungsbild</div>
+    ${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']])}
+    <div class="k">Ansicht</div>
+    ${seg('ansicht', [['liste', 'Liste'], ['bilder', 'Bilder']])}
+    <div class="k mt">Ordnung</div>
+    <button class="row" data-act="go" data-h="#/einstellungen/rubriken"><span>Rubriken verwalten</span>${ic('chevR', 'sm')}</button>
+    <button class="row" data-act="go" data-h="#/einstellungen/schlagwoerter"><span>Schlagwörter verwalten</span>${ic('chevR', 'sm')}</button>
+    <div class="k mt">Importieren</div>
+    <label class="row"><span class="rowt"><span>Aus Apple Notizen importieren</span><span class="small">Markdown- oder Text-Dateien, oder die Export-Datei vom Mac</span></span>${ic('chevR', 'sm')}<input type="file" multiple accept=".md,.markdown,.txt,.json,text/plain,text/markdown,application/json" data-import="1"></label>
+    <div class="k mt">Testen</div>
+    <button class="row" data-act="testneu"><span class="rowt"><span>1000 Test-Notizen erzeugen</span><span class="small">erfunden, zum Prüfen der Geschwindigkeit</span></span></button>
+    ${test ? `<button class="row" data-act="testweg"><span>Test-Notizen entfernen</span><span class="small">${test}</span></button>` : ''}
+    <div class="k mt">Daten</div>
+    <button class="row" data-act="reset"><span class="rowt"><span>${S.resetFrage ? 'Wirklich alle Notizen löschen?' : 'Alles zurücksetzen'}</span><span class="small">löscht alle Notizen auf diesem Gerät</span></span></button>
+    <div class="foot">${S.notes.length} ${S.notes.length === 1 ? 'Notiz' : 'Notizen'} · nur auf diesem Gerät gespeichert</div>
+  </div>`;
+}
+function viewVerwalten(teil) {
+  const rub = teil === 'rubriken';
+  const liste = rub ? S.rubriken.map(r => [r, S.notes.filter(n => n.rubrik === r).length]) : tagZahlen();
+  const art = rub ? 'rub' : 'tag';
+  const zeile = ([name, z]) => {
+    if (S.umb && S.umb.art === art && S.umb.alt === name)
+      return `<div class="row"><input id="umb" class="umb" value="${esc(name)}" enterkeyhint="done" autocomplete="off"></div>`;
+    const frage = S.loeschFrage && S.loeschFrage.art === art && S.loeschFrage.name === name;
+    return `<div class="row"><button class="lnk" data-act="umb" data-k="${art}" data-v="${esc(name)}" aria-label="${esc(name)} umbenennen">${esc(name)}${z ? ` · ${z}` : ''} ${ic('pencil', 'xs')}</button>
+      <button class="${frage ? 'txtbtn' : 'ib'}" data-act="verwaltweg" data-k="${art}" data-v="${esc(name)}" aria-label="${esc(name)} entfernen">${frage ? 'Wirklich entfernen?' : ic('x', 'sm')}</button></div>`;
+  };
+  const neu = S.umb && S.umb.art === art && S.umb.alt === null;
+  return `<div class="view">
+    <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
+      <span class="ttl">${rub ? 'Rubriken' : 'Schlagwörter'}</span><span class="ib"></span></header>
+    <p class="p hint">${rub ? 'Mit dem Stift benennst du eine Rubrik um. Sie ändert sich dann bei allen Notizen, die sie haben. Gibst du den Namen einer anderen Rubrik ein, werden beide zusammengelegt.'
+      : 'Mit dem Stift benennst du ein Schlagwort um. Gibst du den Namen eines anderen Schlagworts ein, werden beide zusammengelegt. Ein entferntes Schlagwort schlägt die App bei diesen Notizen nicht mehr vor.'}</p>
+    ${liste.length ? liste.map(zeile).join('') : `<p class="empty">${rub ? 'Noch keine Rubriken.' : 'Noch keine Schlagwörter. Die App schlägt sie bei jeder Notiz vor.'}</p>`}
+    ${rub ? (neu ? `<div class="row"><input id="umb" class="umb" value="" placeholder="Neue Rubrik" enterkeyhint="done" autocomplete="off"></div>`
+      : `<div class="chips mt"><button class="ch add" data-act="umb" data-k="rub" data-v="">+ Neue Rubrik</button></div>`) : ''}
+  </div>`;
+}
+async function umbenennenFertig(wert) {
+  const u = S.umb; if (!u) return; S.umb = null;
+  const neu = wert.trim();
+  if (neu && neu !== u.alt) {
+    const geaendert = [];
+    if (u.art === 'rub') {
+      const ziel = S.rubriken.find(r => r !== u.alt && norm(r) === norm(neu)) || neu;
+      if (u.alt === null) { if (!S.rubriken.includes(ziel)) S.rubriken.push(ziel); }
+      else {
+        S.rubriken = S.rubriken.map(r => r === u.alt ? ziel : r).filter((r, i, a) => a.indexOf(r) === i);
+        for (const n of S.notes) if (n.rubrik === u.alt) { n.rubrik = ziel; geaendert.push(n); }
+        S.filter.rubriken = [...new Set(S.filter.rubriken.map(r => r === u.alt ? ziel : r))];
+      }
+      await rubrikenSpeichern();
+    } else {
+      const ziel = tagZahlen().map(x => x[0]).find(t => t !== u.alt && norm(t) === norm(neu)) || neu;
+      for (const n of S.notes) if ((n.tags || []).includes(u.alt)) { n.tags = [...new Set(n.tags.map(t => t === u.alt ? ziel : t))]; geaendert.push(n); }
+      S.filter.tags = [...new Set(S.filter.tags.map(t => t === u.alt ? ziel : t))];
+    }
+    for (const n of geaendert) index(n);
+    if (geaendert.length) await DB.put('notes', geaendert.map(nurDaten));
+  }
+  S.keinScroll = true; render();
+}
+async function verwaltenEntfernen(art, name) {
+  if (!S.loeschFrage || S.loeschFrage.art !== art || S.loeschFrage.name !== name) { S.loeschFrage = { art, name }; S.keinScroll = true; render(); return; }
+  S.loeschFrage = null;
+  const geaendert = [];
+  if (art === 'rub') {
+    S.rubriken = S.rubriken.filter(r => r !== name); await rubrikenSpeichern();
+    for (const n of S.notes) if (n.rubrik === name) { n.rubrik = null; n.rubrikNein = true; geaendert.push(n); }
+    S.filter.rubriken = S.filter.rubriken.filter(r => r !== name);
+  } else {
+    for (const n of S.notes) if ((n.tags || []).includes(name)) { n.tags = n.tags.filter(t => t !== name); n.abgelehnt = [...new Set((n.abgelehnt || []).concat(name))]; geaendert.push(n); }
+    S.filter.tags = S.filter.tags.filter(t => t !== name);
+  }
+  for (const n of geaendert) index(n);
+  if (geaendert.length) await DB.put('notes', geaendert.map(nurDaten));
+  S.keinScroll = true; render();
+}
+
 function treffer() {
   const t0 = performance.now();
-  let arr = S.notes;
-  if (S.rub === '∅') arr = arr.filter(n => !n.rubrik);
-  else if (S.rub) arr = arr.filter(n => n.rubrik === S.rub);
+  let arr = gefiltert();
   const w = norm(S.q).split(/\s+/).filter(Boolean);
   if (w.length) arr = arr.filter(n => w.every(x => n._s.includes(x)));
   S.lastSearchMs = w.length ? performance.now() - t0 : null;
-  return arr;
+  return sortiert(arr);
 }
 function listeRendern() {
   const el = $('#list'); if (!el) return;
   const arr = treffer();
+  const so = S.look.sort;
   const zahl = arr.length === 1 ? '1 Notiz' : `${arr.length} Notizen`;
-  const zeit = S.lastSearchMs != null ? `in ${S.lastSearchMs < 1 ? 'weniger als 1' : Math.round(S.lastSearchMs)} ms gefunden` : 'neueste zuerst';
-  let html = `<div class="k cnt"><span>${zahl}</span><span>${zeit}</span></div>`;
-  if (!arr.length) html += S.q || S.rub ? `<p class="empty">Nichts gefunden.</p>`
-    : `<p class="empty">Noch keine Notizen.<br><br>Unten sprechen, fotografieren oder Bilder wählen.<br>Oben + zum Schreiben.</p>`;
-  let monat = '';
-  for (const n of arr.slice(0, S.limit)) {
-    const m = fmtMonat(n.created);
-    if (m !== monat) { html += `<div class="k month">${esc(m)}</div>`; monat = m; }
-    const ex = (n.text || '').replace(/\s+/g, ' ').trim();
-    html += `<button class="nit" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}">${thumb(n)}
-      <span class="nit-t"><b>${esc(anzeigeTitel(n))}</b>${ex ? `<span class="ex">${esc(ex)}</span>` : ''}
-      <span class="meta">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtTag(n.created))}${n.bilder && n.bilder.length ? ` · ${n.bilder.length} ${n.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}</span></span></button>`;
+  const rechts = S.lastSearchMs != null ? `in ${S.lastSearchMs < 1 ? 'weniger als 1' : Math.round(S.lastSearchMs)} ms gefunden`
+    : `${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${so.dir === 'desc' ? '↓' : '↑'}`;
+  let html = `<div class="k cnt"><span>${zahl}</span><button data-act="go" data-h="#/filter">${rechts}</button></div>`;
+  const filterAktiv = S.q || blasen().length;
+  if (!arr.length) {
+    html += filterAktiv ? `<p class="empty">Nichts gefunden.</p>${blasen().length ? '<p style="text-align:center"><button class="btn sm" data-act="freset">Filter zurücksetzen</button></p>' : ''}`
+      : `<p class="empty">Noch keine Notizen.<br><br>Unten sprechen, fotografieren oder Bilder wählen.<br>Oben + zum Schreiben.</p>`;
+    el.innerHTML = html; return;
   }
-  if (arr.length > S.limit) html += `<div class="more" id="more"></div>`;
+  if (S.look.ansicht === 'bilder') {
+    // Bilder-Ansicht: alle Fotos der Notizen, 3 pro Reihe. Antippen öffnet die Notiz.
+    const kacheln = arr.flatMap(n => (n.bilder || []).map(b => ({ n, b })));
+    if (!kacheln.length) { el.innerHTML = html + `<p class="empty">In diesen Notizen gibt es noch keine Fotos.</p>`; return; }
+    const grenze = S.limit * 2;
+    html += `<div class="kacheln">${kacheln.slice(0, grenze).map(({ n, b }) => `<button class="kachel" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}" aria-label="${esc(anzeigeTitel(n))}"><img src="${esc(bildUrl(b, false))}" alt="" loading="lazy"></button>`).join('')}</div>`;
+    if (kacheln.length > grenze) html += `<div class="more" id="more"></div>`;
+  } else {
+    let gruppe = '';
+    const gruppeVon = n => so.by === 'erstellt' ? fmtMonat(n.created) : so.by === 'bearbeitet' ? fmtMonat(n.updated || n.created)
+      : so.by === 'rubrik' ? (n.rubrik || 'Ohne Rubrik') : '';
+    for (const n of arr.slice(0, S.limit)) {
+      const g = gruppeVon(n);
+      if (g && g !== gruppe) { html += `<div class="k month">${esc(g)}</div>`; gruppe = g; }
+      const ex = (n.text || '').replace(/\s+/g, ' ').trim();
+      html += `<button class="nit" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}">${thumb(n)}
+        <span class="nit-t"><b>${esc(anzeigeTitel(n))}</b>${ex ? `<span class="ex">${esc(ex)}</span>` : ''}
+        <span class="meta">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtTag(n.created))}${n.bilder && n.bilder.length ? ` · ${n.bilder.length} ${n.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}</span></span></button>`;
+    }
+    if (arr.length > S.limit) html += `<div class="more" id="more"></div>`;
+  }
   el.innerHTML = html;
   const more = $('#more');
   if (more) new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { o.disconnect(); S.limit += 200; listeRendern(); } }, { rootMargin: '600px' }).observe(more);
@@ -644,6 +843,104 @@ function ocrUebernehmen(k) {
   render();
 }
 function ocrWeg(k) { const o = S.edit.ocr; o.liste = o.liste.filter(r => r.k !== k); render(); }
+
+// ---------- Importieren (Apple Notizen) ----------
+// Zwei Wege: 1) Auf dem iPhone in Apple Notizen: Teilen → «Als Markdown exportieren» → in Dateien sichern, hier wählen.
+// 2) Viele Notizen auf einmal: Auf dem Mac «Apple Notizen exportieren.command» starten, die Dateien
+//    aus dem Ordner «Apple-Notizen-Export» aufs iPhone schicken und hier alle wählen.
+// Alles bleibt auf dem Gerät.
+function mdZuNotiz(text, dateiname, datum) {
+  const zeilen = String(text).replace(/\r/g, '').split('\n');
+  while (zeilen.length && !zeilen[0].trim()) zeilen.shift();
+  const titel = (zeilen.shift() || '').replace(/^#{1,6}\s*/, '').replace(/\*\*|__/g, '').trim()
+    || dateiname.replace(/\.(md|markdown|txt)$/i, '');
+  const rest = zeilen.join('\n')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/^#{1,6}\s+/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1')
+    .replace(/^\s*[-*]\s+\[[ xX]\]\s+/gm, '– ').replace(/^\s*[-*+]\s+/gm, '– ')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, t, u) => t === u ? u : `${t} (${u})`)
+    .replace(/\n{3,}/g, '\n\n').trim();
+  return { titel, text: rest, erstellt: datum, geaendert: datum, bilder: [] };
+}
+function htmlZuNotiz(e) {
+  const doc = new DOMParser().parseFromString(e.html || '', 'text/html');
+  const bilder = [...doc.querySelectorAll('img')].map(i => i.getAttribute('src') || '').filter(u => u.startsWith('data:image'));
+  doc.querySelectorAll('img, style, script').forEach(x => x.remove());
+  doc.querySelectorAll('br').forEach(x => x.replaceWith('\n'));
+  doc.querySelectorAll('li').forEach(x => x.prepend('– '));
+  doc.querySelectorAll('div, p, li, h1, h2, h3, h4, tr, ul, ol').forEach(x => x.append('\n'));
+  let text = (doc.body ? doc.body.textContent : '').replace(/ /g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const titel = String(e.titel || '').trim() || text.split('\n')[0].trim();
+  if (text.startsWith(titel)) text = text.slice(titel.length).trim();
+  return { titel, text, erstellt: Date.parse(e.erstellt) || Date.now(), geaendert: Date.parse(e.geaendert) || Date.parse(e.erstellt) || Date.now(), ordner: e.ordner || '', bilder };
+}
+const importSchluessel = (titel, datum) => norm(titel) + '|' + new Date(datum).toISOString().slice(0, 10);
+async function importLesen(files) {
+  const liste = []; let fehler = 0;
+  for (const f of files) {
+    try {
+      const txt = await f.text();
+      if (/\.json$/i.test(f.name) || f.type === 'application/json') {
+        const d = JSON.parse(txt);
+        for (const e of (d.notizen || d.notes || [])) liste.push(htmlZuNotiz(e));
+      } else liste.push(mdZuNotiz(txt, f.name, f.lastModified || Date.now()));
+    } catch (e) { fehler++; }
+  }
+  const vorhanden = new Set(S.notes.map(n => importSchluessel(n.title, n.created)));
+  const neu = [], doppelt = [];
+  for (const x of liste) { const k = importSchluessel(x.titel, x.erstellt); (vorhanden.has(k) ? doppelt : neu).push(x); vorhanden.add(k); }
+  S.import = { neu, doppelt: doppelt.length, fehler, laeuft: false, fertig: 0 };
+  geh('#/einstellungen/import');
+}
+function viewImport() {
+  const I = S.import;
+  const kopf = `<header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
+      <span class="ttl">Importieren</span><span class="ib"></span></header>`;
+  if (!I) return `<div class="view">${kopf}<p class="p hint">Keine Dateien gewählt.</p></div>`;
+  if (I.erledigt) return `<div class="view">${kopf}<p class="p">${I.erledigt} ${I.erledigt === 1 ? 'Notiz' : 'Notizen'} importiert.</p>
+    <button class="btn pri" data-act="importzu">Zu den Notizen</button></div>`;
+  const bilder = I.neu.reduce((z, x) => z + x.bilder.length, 0);
+  return `<div class="view">${kopf}
+    <p class="p">${I.neu.length} ${I.neu.length === 1 ? 'neue Notiz' : 'neue Notizen'} gefunden${bilder ? `, mit ${bilder} ${bilder === 1 ? 'Bild' : 'Bildern'}` : ''}.</p>
+    ${I.doppelt ? `<p class="small">${I.doppelt} ${I.doppelt === 1 ? 'Notiz ist' : 'Notizen sind'} schon da (gleicher Titel, gleicher Tag) und ${I.doppelt === 1 ? 'wird' : 'werden'} übersprungen.</p>` : ''}
+    ${I.fehler ? `<p class="small">${I.fehler} ${I.fehler === 1 ? 'Datei liess' : 'Dateien liessen'} sich nicht lesen.</p>` : ''}
+    ${I.neu.length ? `<div class="k mt">Zum Beispiel</div>${I.neu.slice(0, 5).map(x => `<div class="imp"><b>${esc(x.titel)}</b><span>${esc(fmtTag(x.erstellt))}${x.ordner ? ' · Ordner ' + esc(x.ordner) : ''}</span></div>`).join('')}
+    <div class="mt"><button class="btn pri" data-act="importok" ${I.laeuft ? 'disabled' : ''}>${I.laeuft ? `Wird importiert … ${I.fertig} von ${I.neu.length}` : `${I.neu.length} ${I.neu.length === 1 ? 'Notiz' : 'Notizen'} importieren`}</button></div>
+    <p class="small" style="margin-top:12px">Die Rubrik erkennt die App am Titel, z.B. «Film. Erstes Bild». Datum und Bilder bleiben erhalten.</p>` : ''}
+  </div>`;
+}
+async function dataUrlZuBlob(u) { return (await fetch(u)).blob(); }
+async function importieren() {
+  const I = S.import; if (!I || I.laeuft) return;
+  I.laeuft = true; S.keinScroll = true; render();
+  const stapel = [];
+  for (const x of I.neu) {
+    const bilder = [];
+    for (const u of x.bilder) {
+      try {
+        const roh = await dataUrlZuBlob(u);
+        const full = await verkleinern(roh, 1600, .84), th = await verkleinern(roh, 360, .8);
+        const bid = uid(), tid = uid();
+        await DB.put('blobs', [{ id: bid, blob: full }, { id: tid, blob: th }]);
+        S.urls.set(bid, URL.createObjectURL(full)); S.urls.set(tid, URL.createObjectURL(th));
+        bilder.push({ b: bid, t: tid });
+      } catch (e) { /* Bild nicht lesbar */ }
+    }
+    const p = parseTitel(x.titel); const r = p && rubrikName(p.wort);
+    const n = { id: uid(), created: x.erstellt, updated: x.geaendert || x.erstellt, title: x.titel, text: x.text, bilder, audio: [],
+      tags: [], abgelehnt: [], rubrik: r || null, quelle: 'Aus Apple Notizen' + (x.ordner ? ` · Ordner ${x.ordner}` : '') };
+    stapel.push(n); I.fertig++;
+    if (stapel.length >= 50) { await DB.put('notes', stapel.map(nurDaten)); setNotes(S.notes.concat(stapel)); stapel.length = 0;
+      const b = $('[data-act="importok"]'); if (b) b.textContent = `Wird importiert … ${I.fertig} von ${I.neu.length}`; }
+  }
+  if (stapel.length) { await DB.put('notes', stapel.map(nurDaten)); setNotes(S.notes.concat(stapel)); }
+  I.erledigt = I.neu.length; I.laeuft = false; S.keinScroll = true; render();
+}
+document.addEventListener('change', ev => {
+  if (!ev.target.dataset || !ev.target.dataset.import) return;
+  const files = [...ev.target.files]; ev.target.value = '';
+  if (files.length) importLesen(files);
+});
 
 // ---------- Tonaufnahmen ----------
 const zeit = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -972,11 +1269,24 @@ document.addEventListener('click', async ev => {
   switch (a) {
     case 'go': if (!teile().length || teile()[0] === 'h') S.homeScroll = window.scrollY; geh(el.dataset.h); break;
     case 'back': zurueck(); break;
-    case 'rub': S.rub = v || null; S.limit = 80; S.homeScroll = 0; render(); break;
-    case 'menu': S.sheet = 'menu'; render(); break;
+    case 'suche': S.sucheOffen = true; S.sucheFokus = true; render(); break;
+    case 'suchezu': S.sucheOffen = false; S.q = ''; S.limit = 80; render(); break;
+    case 'ansicht': S.look.ansicht = S.look.ansicht === 'bilder' ? 'liste' : 'bilder'; lookSpeichern(); S.limit = 80; render(); break;
+    case 'look': S.look[el.dataset.k] = v; lookSpeichern(); S.keinScroll = true; render(); break;
+    case 'fwahl': { const g = el.dataset.g; const l = S.filter[g]; S.filter[g] = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break; }
+    case 'fweg': { const b = blasen()[+el.dataset.i]; if (b) S.filter[b.g] = S.filter[b.g].filter(x => x !== b.v); S.limit = 80; render(); break; }
+    case 'freset': S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
+    case 'sortauf': S.sortOffen = !S.sortOffen; S.keinScroll = true; render(); break;
+    case 'sort': { const so = S.look.sort; if (so.by === v) so.dir = so.dir === 'desc' ? 'asc' : 'desc'; else { so.by = v; so.dir = v === 'titel' || v === 'rubrik' ? 'asc' : 'desc'; } lookSpeichern(); S.homeScroll = 0; S.keinScroll = true; render(); break; }
+    case 'tagsauf': S.tagsOffen = true; S.keinScroll = true; render(); break;
+    case 'umb': S.umb = { art: el.dataset.k, alt: v || null }; S.loeschFrage = null; S.keinScroll = true; render(); break;
+    case 'verwaltweg': await verwaltenEntfernen(el.dataset.k, v); break;
+    case 'importok': await importieren(); break;
+    case 'importzu': S.import = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.look.sort = { by: 'erstellt', dir: 'desc' }; lookSpeichern(); ersetze('#/'); break;
+    case 'menu': geh('#/einstellungen'); break;
     case 'sheetclose': S.sheet = null; S.resetFrage = false; render(); break;
-    case 'testneu': el.textContent = 'Wird erzeugt …'; await testErzeugen(); S.sheet = null; render(); break;
-    case 'testweg': { const ids = S.notes.filter(x => x.test).map(x => x.id); await DB.del('notes', ids); setNotes(S.notes.filter(x => !x.test)); S.sheet = null; render(); break; }
+    case 'testneu': el.querySelector('span span').textContent = 'Wird erzeugt …'; await testErzeugen(); S.keinScroll = true; render(); break;
+    case 'testweg': { const ids = S.notes.filter(x => x.test).map(x => x.id); await DB.del('notes', ids); setNotes(S.notes.filter(x => !x.test)); S.keinScroll = true; render(); break; }
     case 'reset': {
       if (!S.resetFrage) { S.resetFrage = true; render(); break; }
       S.resetFrage = false;
@@ -984,7 +1294,7 @@ document.addEventListener('click', async ev => {
       await DB.del('notes', S.notes.map(x => x.id));
       await DB.del('meta', ['startnotizen', 'rubriken']);
       S.rubriken = [...RUBRIKEN_START]; S.urls.clear();
-      setNotes(await startnotizenLaden()); S.sheet = null; S.rub = null; S.q = ''; geh('#/'); render(); break;
+      setNotes(await startnotizenLaden()); S.sheet = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.q = ''; ersetze('#/'); break;
     }
     case 'tagok': notizMerken(n); n.tags = (n.tags || []).concat(v); await speichern(n); render(); break;
     case 'tagall': notizMerken(n); n.tags = (n.tags || []).concat(vorschlaege(n)); await speichern(n); render(); break;

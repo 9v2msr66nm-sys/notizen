@@ -15,6 +15,10 @@
 <link rel="apple-touch-icon" href="icons/notizen-180.png">
 <link rel="icon" href="icons/notizen.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<script>
+  // Erscheinungsbild sofort setzen, damit nichts aufblitzt
+  try { var l = JSON.parse(localStorage.getItem('notizen-look') || '{}'); if (l.theme && l.theme !== 'auto') document.documentElement.dataset.theme = l.theme; } catch (e) {}
+</script>
 <style id="pagesize">@page { size: A4; margin: 18mm 20mm; }</style>
 </head>
 <body>

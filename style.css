@@ -2,6 +2,10 @@
    Hierarchie über Grösse und Gewicht, Pastellflächen für Bilder ohne Inhalt,
    Salbeigrün = Vorschlag der App */
 :root { --fg: #000; --bg: #fff; --scrim: rgba(0,0,0,.35); --sage: #CDD9C5; color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --fg: #fff; --bg: #000; --scrim: rgba(0,0,0,.6); color-scheme: dark; }
+}
+:root[data-theme="dark"] { --fg: #fff; --bg: #000; --scrim: rgba(0,0,0,.6); color-scheme: dark; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
@@ -17,6 +21,7 @@ a { color: inherit; text-decoration: none; }
 .ic { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round; display: block; flex: none; }
 .ic.sm { width: 16px; height: 16px; }
+.ic.xs { width: 13px; height: 13px; }
 
 #app { max-width: 560px; margin: 0 auto; min-height: 100vh; min-height: 100svh; }
 .view { padding: 0 16px calc(40px + env(safe-area-inset-bottom)); }
@@ -253,3 +258,39 @@ a { color: inherit; text-decoration: none; }
 .ocr-t { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; }
 .ocr-t p { margin: 0 0 6px; }
 .ocr-b { display: flex; gap: 16px; margin-top: 2px; }
+
+/* Wie in der Buch-App: Filter, Sortieren, Einstellungen */
+.srch { display: flex; gap: 8px; align-items: center; }
+.srch input { flex: 1; min-width: 0; }
+.fbtn { position: relative; }
+.badge { position: absolute; top: 4px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: var(--fg); color: var(--bg); font-size: 9px; font-weight: 500; line-height: 15px; text-align: center; }
+.bub { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1;
+  padding: 4px 7px 4px 9px; border-radius: 999px; border: .5px solid var(--fg); }
+.bub .ic { width: 11px; height: 11px; }
+.bubs { margin-bottom: 14px; }
+.cnt button { font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.sortbtn { display: flex; justify-content: space-between; align-items: flex-start; width: 100%; padding: 4px 0; text-align: left; }
+.sortbtn .k { display: block; }
+.sortv { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; }
+.sortlist { margin-top: 6px; }
+.sortlist .b { font-weight: 700; }
+.fk { font-size: 9px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; margin: 24px 0 9px; }
+.foot { font-size: 11px; margin-top: 36px; }
+.p { font-size: 13px; line-height: 1.55; margin: 8px 0 20px; }
+.seg { margin-bottom: 26px; }
+.lnk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; text-align: left; }
+.umb { flex: 1; border: 0; border-bottom: .5px solid var(--fg); background: transparent; font-size: 16px; padding: 4px 0; outline: none; border-radius: 0; }
+.row .small { flex: none; }
+
+/* Bilder-Ansicht: 3 Kacheln pro Reihe */
+.kacheln { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin: 0 -16px; }
+.kachel { display: block; aspect-ratio: 1; overflow: hidden; background: var(--sage); }
+.kachel img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rowt { display: flex; flex-direction: column; gap: 2px; }
+.rowt .small { display: block; }
+.row input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; }
+label.row { position: relative; cursor: pointer; }
+.imp { margin-bottom: 12px; }
+.imp b { display: block; font-size: 13px; font-weight: 500; }
+.imp span { display: block; font-size: 11px; margin-top: 2px; }

@@ -167,7 +167,7 @@ function rubrikVorschlag(n) {
   return null;
 }
 function index(n) {
-  n._s = norm([n.title, n.text, (n.tags || []).join(' '), n.rubrik || ''].join(' '));
+  n._s = norm([n.title, n.text, (n.tags || []).join(' '), n.rubrik || '', (n.bilder || []).map(b => b.u || '').join(' ')].join(' '));
   n._w = new Map();
   for (const w of kandidaten(n).keys()) n._w.set(w.toLowerCase(), w);
   for (const t of n.tags || []) n._w.set(t.toLowerCase(), t);
@@ -214,7 +214,7 @@ async function verkleinern(file, max, q) {
   return new Promise(r => c.toBlob(r, 'image/jpeg', q));
 }
 const thumb = n => {
-  const b = (n.bilder || [])[0];
+  const b = (n.bilder || []).find(x => x.tb) || (n.bilder || [])[0];
   const u = b && bildUrl(b, false);
   return u ? `<span class="th"><img src="${esc(u)}" alt="" loading="lazy"></span>`
     : `<span class="th" style="background:${farbe(n)}"></span>`;
@@ -432,7 +432,7 @@ function viewFilter() {
     <header class="top"><button class="txtbtn" data-act="freset">Zurücksetzen</button>
       <button class="txtbtn b" data-act="back">Fertig</button></header>
     <button class="sortbtn" data-act="sortauf" aria-expanded="${S.sortOffen}">
-      <span><span class="k">Sortieren</span><span class="sortv">${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${pfeil(so.dir)}</span></span>${ic(S.sortOffen ? 'chevU' : 'chevD', 'sm')}
+      <span><span class="k">Sortieren</span>${S.sortOffen ? '' : `<span class="sortv">${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${pfeil(so.dir)}</span>`}</span>${ic(S.sortOffen ? 'chevU' : 'chevD', 'sm')}
     </button>
     ${S.sortOffen ? `<div class="sortlist">${SORTS.map(([k, l]) => `<button class="row" data-act="sort" data-v="${k}"><span${k === so.by ? ' class="b"' : ''}>${l}</span>${k === so.by ? pfeil(so.dir) : ''}</button>`).join('')}</div>` : ''}
     <div class="fk">Rubrik</div>
@@ -616,11 +616,66 @@ function listeRendern() {
   if (more) new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { o.disconnect(); S.limit += 200; listeRendern(); } }, { rootMargin: '600px' }).observe(more);
 }
 
+// ---------- Bilder im Text ----------
+// Jedes Bild hat seine Stelle im Text: p = Anzahl Zeichen davor. Bilder ohne Stelle (ältere Notizen) stehen am Schluss.
+// Der Text selbst bleibt ganz normaler Text, so funktionieren Suche, Vorschläge und Sicherung wie bisher.
+// u = Bildunterschrift, tb = Titelbild für die Übersicht.
+const bildStelle = (b, len) => Math.max(0, Math.min(len, b.p == null ? len : b.p));
+const bkey = b => b.b || b.url || b.full;
+function abschnitte(text, bilder) {
+  text = text || ''; const len = text.length;
+  const stellen = [...new Set(bilder.map(b => bildStelle(b, len)))].sort((a, b) => a - b);
+  const segs = [], starts = [], gruppen = [];
+  let von = 0;
+  const teil = bis => { const roh = text.slice(von, bis); const vorne = roh.match(/^\n*/)[0].length; starts.push(von + vorne); segs.push(roh.replace(/^\n+|\n+$/g, '')); };
+  for (const st of stellen) {
+    teil(st); von = st;
+    gruppen.push(bilder.map((b, i) => i).filter(i => bildStelle(bilder[i], len) === st));
+  }
+  teil(len);
+  return { segs, starts, gruppen };
+}
+function zusammensetzen(segs, gruppen, bilder) {
+  let text = segs[0] || ''; const neu = bilder.slice();
+  gruppen.forEach((g, i) => {
+    const p = text.length;
+    g.forEach(j => { if (neu[j].p !== p) neu[j] = Object.assign({}, neu[j], { p }); });
+    const s = segs[i + 1] || '';
+    if (s) text += (text ? '\n\n' : '') + s;
+  });
+  return { text, bilder: neu };
+}
+// Text an einer Stelle einfügen; Bilder dahinter rutschen mit, Bilder an der Stelle bleiben davor.
+function textEinfuegen(e, stelle, neu) {
+  const len = e.text.length;
+  const vor = e.text.slice(0, stelle).replace(/\s+$/, ''), rest = e.text.slice(stelle), nach = rest.replace(/^\s+/, '');
+  const w = rest.length - nach.length;
+  const ende = vor.length + (vor ? 2 : 0) + neu.length;
+  e.bilder = e.bilder.map(b => {
+    const p = bildStelle(b, len);
+    const q = p <= stelle ? Math.min(p, vor.length) : nach ? ende + 2 + Math.max(0, p - stelle - w) : ende;
+    return q === b.p ? b : Object.assign({}, b, { p: q });
+  });
+  e.text = vor + (vor ? '\n\n' : '') + neu + (nach ? '\n\n' + nach : '');
+}
+const absaetze = t => (t || '').split(/\n{2,}/).filter(x => x.trim()).map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
+function flussHtml(n, druck) {
+  const bilder = n.bilder || [];
+  const { segs, gruppen } = abschnitte(n.text, bilder);
+  let h = '';
+  segs.forEach((s, i) => {
+    const t = absaetze(s);
+    if (t) h += `<div class="${druck ? 'd-txt' : 'txt'}">${t}</div>`;
+    const g = gruppen[i]; if (!g || !g.length) return;
+    if (druck) h += `<div class="d-imgs">${g.map(j => `<figure><img src="${esc(bildUrl(bilder[j], true))}" alt="">${bilder[j].u ? `<figcaption>${esc(bilder[j].u)}</figcaption>` : ''}</figure>`).join('')}</div>`;
+    else h += `<div class="imgs${g.length === 1 ? ' eins' : ''}">${g.map(j => `<figure><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], g.length === 1))}" alt=""></button>${bilder[j].u ? `<figcaption>${esc(bilder[j].u)}</figcaption>` : ''}</figure>`).join('')}</div>`;
+  });
+  return h;
+}
+
 function viewNotiz(n) {
   const rv = rubrikVorschlag(n);
   const vs = vorschlaege(n);
-  const bilder = n.bilder || [];
-  const paras = (n.text || '').trim().split(/\n{2,}/).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
   const verw = verwandte(n);
   return `<div class="view">
     <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('back')}</button>
@@ -631,9 +686,8 @@ function viewNotiz(n) {
     <h1 class="nt">${esc(anzeigeTitel(n))}</h1>
     <div class="nmeta">${esc(fmtTag(n.created))}</div>
     ${rv ? `<div class="sugline">Rubrik «${esc(rv)}»?<button data-act="rubok" data-v="${esc(rv)}">Übernehmen</button><button data-act="rubno">Nein</button></div>` : ''}
-    ${paras ? `<div class="txt">${paras}</div>` : ''}
+    ${flussHtml(n, false)}
     ${audioHtml(n.audio || [], false)}
-    ${bilder.length ? `<div class="imgs">${bilder.map((b, i) => `<button data-act="lb" data-i="${i}"><img src="${esc(bildUrl(b, false))}" alt=""></button>`).join('')}</div>` : ''}
     <div class="k mt">Schlagwörter</div>
     <div class="chips">
       ${(n.tags || []).map(t => `<span class="ch on">${esc(t)}<button class="cx" data-act="tagrm" data-v="${esc(t)}" aria-label="Entfernen" style="display:inline-flex;padding-left:4px">${ic('x', 'sm')}</button></span>`).join('')}
@@ -654,6 +708,16 @@ function viewEdit(id) {
       bilder: n ? (n.bilder || []).slice() : [], audio: n ? (n.audio || []).slice() : [] };
   }
   const e = S.edit;
+  if (e.bilder.some(b => b.p == null)) e.bilder = e.bilder.map(b => b.p == null ? Object.assign({}, b, { p: e.text.length }) : b);
+  const { segs, gruppen } = abschnitte(e.text, e.bilder);
+  e.gruppen = gruppen;
+  const mehrere = e.bilder.length > 1;
+  const edBild = (b, i) => `<figure class="edfig"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten"><img src="${esc(b.url || bildUrl(b, false))}" alt=""></button>
+    <button class="x" data-act="eimgrm" data-i="${i}" aria-label="Foto entfernen">${ic('x')}</button>
+    <input class="cap" data-i="${i}" placeholder="Bildunterschrift" value="${esc(b.u || '')}" autocomplete="off" enterkeyhint="done">
+    ${mehrere ? `<button class="tbb${b.tb ? ' on' : ''}" data-act="etitel" data-i="${i}">${b.tb ? 'Titelbild' : 'Als Titelbild'}</button>` : ''}</figure>`;
+  const fluss = segs.map((s, i) => `<textarea class="ed-x${i < segs.length - 1 ? ' zw' : ''}" data-seg="${i}"${i === 0 ? ' id="ex"' : ''} placeholder="${i === 0 ? 'Text' : 'Weiter schreiben …'}">${esc(s)}</textarea>`
+    + (gruppen[i] ? `<div class="edimgs${gruppen[i].length === 1 ? ' eins' : ''}">${gruppen[i].map(j => edBild(e.bilder[j], j)).join('')}</div>` : '')).join('');
   const rubChips = [`<button class="ch ${!e.rubrik ? 'on' : ''}" data-act="erub" data-v="">Keine</button>`]
     .concat(S.rubriken.map(r => `<button class="ch ${e.rubrik === r ? 'on' : ''}" data-act="erub" data-v="${esc(r)}">${esc(r)}</button>`))
     .concat(S.newRub ? [`<span class="ch"><input id="rubinp" placeholder="Neue Rubrik" enterkeyhint="done"></span>`] : [`<button class="ch add" data-act="erubneu">+ Neue Rubrik</button>`]);
@@ -662,7 +726,7 @@ function viewEdit(id) {
       <div class="grp"><button class="ib undo" data-act="eundo" aria-label="Rückgängig" ${e.verlauf && e.verlauf.length ? '' : 'disabled'}>${ic('undo')}</button>
       <button class="txtbtn b" data-act="save">Fertig</button></div></header>
     <input class="ed-t" id="et" placeholder="Titel, z.B. Film. Szene am Bahnhof" value="${esc(e.title)}" autocomplete="off">
-    <textarea class="ed-x" id="ex" placeholder="Text">${esc(e.text)}</textarea>
+    ${fluss}
     ${ocrHtml()}
     <div class="tools">
       <button class="btn sm" data-act="rec" data-v="diktat">${ic('mic')}Sprechen</button>
@@ -670,12 +734,8 @@ function viewEdit(id) {
       <label class="btn sm">${ic('pics')}Upload<input type="file" accept="image/*" multiple class="efile"></label>
       ${e.bilder.length ? `<button class="btn sm" data-act="ocrall">${ic('txt')}Text erkennen</button>` : ''}
     </div>
+    <p class="small" style="margin-top:8px">Fotos kommen an die Stelle, wo du zuletzt geschrieben hast.${e.bilder.length ? ' Foto antippen zum Zuschneiden oder Drehen.' : ''}</p>
     ${e.audio.length ? `<div class="k mt">Tonaufnahmen</div>${audioHtml(e.audio, true)}` : ''}
-    ${e.bilder.length ? `<div class="k mt">Fotos</div>
-    <div class="edimgs">
-      ${e.bilder.map((b, i) => `<span class="edimg"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten"><img src="${esc(b.url || bildUrl(b, false))}" alt=""></button><button class="x" data-act="eimgrm" data-i="${i}" aria-label="Foto entfernen">${ic('x')}</button></span>`).join('')}
-    </div>
-    <p class="small" style="margin-top:8px">Foto antippen zum Zuschneiden oder Drehen.</p>` : ''}
     <div class="k mt">Rubrik</div>
     <div class="chips">${rubChips.join('')}</div>
     <p class="small" style="margin-top:10px">Beginnt der Titel mit einer Rubrik und einem Punkt, z.B. «Film. Erstes Bild», ordnet die App die Notiz selbst ein.</p>
@@ -684,6 +744,7 @@ function viewEdit(id) {
 }
 function editBinden() {
   const t = $('#et'), x = $('#ex');
+  const felder = [...document.querySelectorAll('.ed-x')];
   const tippen = () => {
     if (Date.now() - (S.edit.tipp || 0) > 1200) { merken(); const u = $('[data-act="eundo"]'); if (u) u.disabled = false; }
     S.edit.tipp = Date.now();
@@ -698,24 +759,53 @@ function editBinden() {
   };
   t.addEventListener('input', auto);
   t.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); x.focus(); x.setSelectionRange(0, 0); } });
-  x.addEventListener('input', () => { tippen(); S.edit.text = x.value; x.style.height = 'auto'; x.style.height = Math.max(180, x.scrollHeight) + 'px'; });
-  x.style.height = Math.max(180, x.scrollHeight) + 'px';
+  // Mehrere Textfelder, dazwischen die Bilder. Beim Tippen wird daraus wieder ein Text mit den Stellen der Bilder.
+  const hoehe = f => { f.style.height = 'auto'; f.style.height = Math.max(f.classList.contains('zw') ? 52 : 160, f.scrollHeight) + 'px'; };
+  const stelle = f => { S.edit.cur = { seg: +f.dataset.seg, pos: f.selectionStart }; };
+  felder.forEach(f => {
+    f.addEventListener('input', () => {
+      tippen();
+      const r = zusammensetzen(felder.map(y => y.value), S.edit.gruppen, S.edit.bilder);
+      S.edit.text = r.text; S.edit.bilder = r.bilder; hoehe(f); stelle(f);
+    });
+    ['keyup', 'click', 'focus'].forEach(a => f.addEventListener(a, () => stelle(f)));
+    hoehe(f);
+  });
+  document.querySelectorAll('.cap').forEach(c => {
+    c.addEventListener('input', () => { tippen(); const i = +c.dataset.i; S.edit.bilder[i] = Object.assign({}, S.edit.bilder[i], { u: c.value }); });
+    c.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); c.blur(); } });
+  });
   document.querySelectorAll('.efile').forEach(f => f.addEventListener('change', async () => {
-    const neu = await fotosLesen(f.files); f.value = ''; if (neu.length) { merken(); S.edit.bilder.push(...neu); } render(); if (neu.length) textErkennen(neu);
+    const neu = await fotosLesen(f.files); f.value = ''; if (neu.length) { merken(); bilderEinfuegen(neu); } render(); if (neu.length) textErkennen(neu);
   }));
   if (!S.edit.id && !S.edit.title && !S.edit.text) t.focus();
+}
+// Neue Fotos kommen ans Ende der Zeile, in der zuletzt geschrieben wurde (sonst ans Ende).
+function bilderEinfuegen(neu) {
+  const e = S.edit; let p = e.text.length;
+  if (e.cur) {
+    const { segs, starts } = abschnitte(e.text, e.bilder); const s = segs[e.cur.seg];
+    if (s != null) { let q = s.indexOf('\n', Math.min(e.cur.pos || 0, s.length)); if (q < 0) q = s.length; p = starts[e.cur.seg] + q; }
+  }
+  neu.forEach(b => { b.p = p; });
+  e.bilder.push(...neu); e.cur = null;
 }
 async function editSpeichern() {
   const e = S.edit; const id = e.id || uid();
   const alt = e.id ? S.byId.get(e.id) : null;
   if (!e.title.trim() && !e.text.trim() && !e.bilder.length && !e.audio.length) { S.edit = null; zurueck(); return; }
+  const text = e.text.replace(/\s+$/, '');
   const bilder = [];
-  for (const b of e.bilder) {
+  for (const b0 of e.bilder) {
+    const b = b0.p == null || b0.p > text.length ? Object.assign({}, b0, { p: bildStelle(b0, text.length) }) : b0;
+    if (b.u != null && !b.u.trim()) delete b.u;
     if (!b.neu) { bilder.push(b); continue; }
     const bid = uid(), tid = uid();
     await DB.put('blobs', [{ id: bid, blob: b.full }, { id: tid, blob: b.th }]);
     S.urls.set(bid, URL.createObjectURL(b.full)); S.urls.set(tid, b.url);
-    const ref = { b: bid, t: tid };
+    const ref = { b: bid, t: tid, p: b.p };
+    if (b.u) ref.u = b.u.trim();
+    if (b.tb) ref.tb = true;
     if (b.e) {
       ref.e = b.e;
       if (b.o) ref.o = b.o;
@@ -736,7 +826,7 @@ async function editSpeichern() {
     if (weg.length) await DB.del('blobs', weg);
   }
   const n = Object.assign(alt || { id, created: Date.now(), tags: [], abgelehnt: [] },
-    { title: e.title.trim(), text: e.text.replace(/\s+$/, ''), rubrik: e.rubrik || null, bilder, audio, updated: Date.now() });
+    { title: e.title.trim(), text, rubrik: e.rubrik || null, bilder, audio, updated: Date.now() });
   await speichern(n);
   S.edit = null;
   if (alt) zurueck(); else ersetze('#/n/' + encodeURIComponent(id));
@@ -838,7 +928,7 @@ async function textErkennen(bilder) {
   const e = S.edit; if (!e) return;
   e.ocr = e.ocr || { liste: [], laeuft: false, warte: [], leer: 0, gelesen: new Set() };
   const o = e.ocr;
-  const neu = bilder.filter(b => !o.warte.includes(b) && !o.gelesen.has(b));
+  const neu = bilder.filter(b => !o.warte.some(x => bkey(x) === bkey(b)) && !o.gelesen.has(bkey(b)));
   o.hinweis = neu.length ? '' : 'Alle Fotos sind schon gelesen.';
   o.warte.push(...neu);
   if (o.laeuft || !neu.length) { ocrZeigen(); return; }
@@ -850,7 +940,7 @@ async function textErkennen(bilder) {
       const quelle = await ocrBild(b);
       let text = '';
       if (quelle) { const r = await w.recognize(quelle, {}, { text: true, blocks: true }); text = ocrText(r.data); }
-      o.warte.shift(); o.fertig++; o.gelesen.add(b);
+      o.warte.shift(); o.fertig++; o.gelesen.add(bkey(b));
       if (text) o.liste.push({ k: uid(), bild: b, url: b.url || bildUrl(b, false), text }); else o.leer++;
       ocrZeigen();
     }
@@ -886,15 +976,18 @@ function ocrUebernehmen(k) {
   const o = S.edit.ocr; const nimm = k === 'alle' ? o.liste.slice() : o.liste.filter(r => r.k === k);
   if (!nimm.length) return;
   merken();
-  const neu = nimm.map(r => r.text).join('\n\n');
-  S.edit.text = S.edit.text.replace(/\s+$/, '') + (S.edit.text.trim() ? '\n\n' : '') + neu;
+  // Der erkannte Text kommt direkt hinter sein Bild, so bleiben Foto und Abschrift beisammen.
+  for (const r of nimm.slice().reverse()) {
+    const j = S.edit.bilder.findIndex(b => bkey(b) === bkey(r.bild));
+    textEinfuegen(S.edit, j >= 0 ? bildStelle(S.edit.bilder[j], S.edit.text.length) : S.edit.text.length, r.text);
+  }
   o.liste = o.liste.filter(r => !nimm.includes(r)); o.leer = 0;
   render();
 }
 function ocrWeg(k) { const o = S.edit.ocr; o.liste = o.liste.filter(r => r.k !== k); render(); }
 
 // ---------- Importieren (Apple Notizen) ----------
-// Zwei Wege: 1) Auf dem iPhone in Apple Notizen: Teilen → «Als Markdown exportieren» → in Dateien sichern, hier wählen.
+// Zwei Wege: 1) Auf dem iPhone in Apple Notizen: «Als Markdown exportieren» → in Dateien sichern, hier wählen.
 // 2) Viele Notizen auf einmal: Auf dem Mac «Apple Notizen exportieren.command» starten, die Dateien
 //    aus dem Ordner «Apple-Notizen-Export» aufs iPhone schicken und hier alle wählen.
 // Alles bleibt auf dem Gerät.
@@ -998,12 +1091,12 @@ function viewImport() {
   if (!I) return `<div class="view v-einst anleitung">${kopf}
     <p class="p">Du kannst Notizen aus Apple Notizen übernehmen, mit Bildern und Datum.</p>
     <div class="k mt">Eine Notiz</div>
-    ${schritte(['In Apple Notizen die Notiz öffnen und teilen', '«Als Markdown exportieren» und in Dateien sichern', 'Hier «Dateien wählen» und die Markdown-Datei und ihre Bilder wählen'])}
+    ${schritte(['In Apple Notizen die Notiz öffnen', '«Als Markdown exportieren» wählen und in «Dateien» sichern', 'Hier «Dateien wählen» und die Datei und ihre Bilder wählen'])}
     <div class="k mt">Ganzer Export-Ordner</div>
     ${istIOS() ? schritte(['In der App «Dateien» den Ordner lange drücken', '«Komprimieren» wählen', 'Hier «Dateien wählen» und die ZIP-Datei wählen'])
       : schritte(['Hier «Ganzer Ordner» wählen', 'Den Export-Ordner auswählen'])}
-    <div class="k mt">Viele Notizen vom Mac</div>
-    <p class="p anl">Das Werkzeug «Apple Notizen exportieren» auf dem Mac legt eine Export-Datei an. Diese hier wählen.</p>
+    <div class="k mt">Alle Notizen auf einmal, am Mac</div>
+    ${schritte(['Im Finder den Ordner «Notizen App», dann «werkzeuge» öffnen', 'Doppelklick auf «Apple Notizen exportieren». Fragt der Mac, ob er die Notizen lesen darf: «Erlauben»', 'Warten, bis es fertig ist. Auf dem Schreibtisch liegt dann der Ordner «Apple-Notizen-Export»', istIOS() ? 'Den Ordner per AirDrop aufs iPhone schicken, komprimieren wie oben und hier wählen' : 'Hier «Ganzer Ordner» und diesen Ordner wählen'])}
     <p class="small">Du kannst danach noch weitere Dateien hinzufügen, bevor du importierst. Bilder kommen zu der Notiz, in der sie vorkommen. Alles bleibt auf diesem Gerät.</p>
     <div class="chips mt">
       <label class="btn pri">Dateien wählen<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1" hidden></label>
@@ -1089,11 +1182,11 @@ const ANLEITUNG = () => [
     <p class="p anl">${I('txt')} «Text erkennen» liest Text auf Fotos, z.B. Begleittexte in Ausstellungen. Das passiert nur auf diesem Gerät.</p>`],
   ['Finden', `<p class="p anl">${I('search')} sucht in Titel, Text und Schlagwörtern. Im ${I('filter')} Filter wählst du Rubriken, Schlagwörter, «Mit Fotos», «Mit Ton» oder Jahre, und dort stellst du auch die Reihenfolge ein. Aktive Filter stehen als Blasen oben:</p>
     ${bsp(`<span class="chips"><span class="bub">Film ${ic('x', 'xs')}</span><span class="bub">Regen ${ic('x', 'xs')}</span></span>`)}
-    <p class="p anl">Ein Tippen auf eine Blase entfernt den Filter. Mit ${I('list')} und ${I('grid')} wechselst du zwischen Liste und Bildern.</p>`],
+    <p class="p anl">Ein Tippen auf eine Blase entfernt den Filter. Hältst du ${I('filter')} lange gedrückt, sind alle Filter auf einmal weg. Die Reihenfolge bleibt. Mit ${I('list')} und ${I('grid')} wechselst du zwischen Liste und Bildern.</p>`],
   ['Rückgängig', `<p class="p anl">Beim Bearbeiten und in einer Notiz gibt es oben ${I('undo')}. Nach dem Löschen erscheint unten kurz «Rückgängig».</p>`],
   ['Drucken', `<p class="p anl">In einer Notiz oben ${I('print')}. Du wählst A4 oder A5, Schrift- und Bildgrösse. Ist im Filter genau eine Rubrik gewählt, kannst du die ganze Rubrik drucken. Im Druckfenster kannst du statt auf Papier auch «Als PDF sichern».</p>`],
   ['Aus Apple Notizen importieren', `<p class="p anl">Eine Notiz:</p>
-    ${schritte(['In Apple Notizen die Notiz öffnen und teilen', '«Als Markdown exportieren» und in Dateien sichern', `Hier: ${I('settings')} Einstellungen, «Aus Apple Notizen importieren»`, 'Die Markdown-Datei und ihre Bilder wählen'])}
+    ${schritte(['In Apple Notizen die Notiz öffnen', '«Als Markdown exportieren» wählen und in «Dateien» sichern', `Hier: ${I('settings')} Einstellungen, «Aus Apple Notizen importieren»`, '«Dateien wählen» und die Datei und ihre Bilder wählen'])}
     <p class="p anl">Mit <span class="ch add">+ Weitere Dateien</span> kannst du nachträglich noch etwas dazunehmen. Ein ganzer Export-Ordner auf einmal:</p>
     ${schritte(['In der App «Dateien» den Ordner lange drücken', '«Komprimieren» wählen', 'Hier die ZIP-Datei wählen'])}`],
   ['Sicherung', `${schritte(['«Sicherung erstellen»', '«Sichern oder senden»', '«In Dateien sichern» oder per AirDrop an den Mac'])}
@@ -1210,6 +1303,42 @@ document.addEventListener('change', ev => {
   if (!ev.target.dataset || !ev.target.dataset.sicherung) return;
   const f = ev.target.files[0]; ev.target.value = ''; if (f) sicherungLesen(f);
 });
+
+
+// ---------- Lange auf das Filter-Symbol drücken: Filter zurücksetzen (Sortierung bleibt) ----------
+// Dazu ein kurzes Antippen-Gefühl. iPhone-Safari kennt kein navigator.vibrate; der Trick:
+// ein verstecktes Schalter-Feld (input switch) umschalten, das gibt auf dem iPhone ein leichtes taktiles Signal.
+function taktil() {
+  try { if (navigator.vibrate && navigator.vibrate(15)) return; } catch (e) { }
+  try {
+    let l = document.getElementById('taktil');
+    if (!l) {
+      l = document.createElement('label'); l.id = 'taktil'; l.setAttribute('aria-hidden', 'true');
+      l.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+      const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+      l.appendChild(i); document.body.appendChild(l);
+    }
+    l.click();
+  } catch (e) { }
+}
+(() => {
+  let uhr = null, ausgeloest = false;
+  const los = ev => {
+    const b = ev.target.closest && ev.target.closest('.fbtn'); if (!b) return;
+    ausgeloest = false; clearTimeout(uhr);
+    uhr = setTimeout(() => {
+      ausgeloest = true; taktil();
+      S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.limit = 80; S.homeScroll = 0; render();
+    }, 550);
+  };
+  const halt = () => { clearTimeout(uhr); uhr = null; };
+  document.addEventListener('touchstart', los, { passive: true });
+  document.addEventListener('mousedown', ev => { if (!('ontouchstart' in window)) los(ev); });
+  ['touchend', 'touchcancel', 'touchmove', 'mouseup', 'mouseleave'].forEach(t => document.addEventListener(t, halt, { passive: true }));
+  // Nach langem Drücken nicht auch noch die Filter-Seite öffnen
+  document.addEventListener('click', ev => { if (ausgeloest && ev.target.closest && ev.target.closest('.fbtn')) { ev.stopImmediatePropagation(); ev.preventDefault(); ausgeloest = false; } }, true);
+  document.addEventListener('contextmenu', ev => { if (ev.target.closest && ev.target.closest('.fbtn')) ev.preventDefault(); });
+})();
 
 // ---------- Tonaufnahmen ----------
 const zeit = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -1428,7 +1557,8 @@ async function fotoSpeichernInnen() {
   out.getContext('2d').drawImage(src, c.x * src.width, c.y * src.height, out.width, out.height, 0, 0, out.width, out.height);
   const full = await new Promise(r => out.toBlob(r, 'image/jpeg', .86));
   const th = await verkleinern(full, 360, .8);
-  const neu = { neu: true, full, th, url: URL.createObjectURL(th), e: { rot: f.rot, crop: f.crop } };
+  const neu = { neu: true, full, th, url: URL.createObjectURL(th), e: { rot: f.rot, crop: f.crop }, p: b.p };
+  if (b.u) neu.u = b.u; if (b.tb) neu.tb = true;
   if (b.orig) neu.orig = b.orig;
   else if (b.o) neu.o = b.o;
   else if (b.neu) neu.orig = b.full;
@@ -1443,11 +1573,9 @@ function docHtml(notes, titelRubrik) {
   const cover = titelRubrik ? `<div class="d-cover"><div class="d-k">Rubrik</div><div class="d-t" style="font-size:2em">${esc(titelRubrik)}</div>
     <div class="d-k" style="margin-top:2mm">${notes.length} ${notes.length === 1 ? 'Notiz' : 'Notizen'} · gedruckt am ${esc(fmtTag(Date.now()))}</div></div>` : '';
   const one = n => {
-    const paras = (n.text || '').trim().split(/\n{2,}/).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
     return `<section class="d-n"><div class="d-head"><div class="d-k">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtTag(n.created))}</div>
       <div class="d-t">${esc(anzeigeTitel(n))}</div></div>
-      ${paras ? `<div class="d-txt">${paras}</div>` : ''}
-      ${(n.bilder || []).length ? `<div class="d-imgs">${n.bilder.map(b => `<img src="${esc(bildUrl(b, true))}" alt="">`).join('')}</div>` : ''}
+      ${flussHtml(n, true)}
       ${(n.tags || []).length ? `<div class="d-tags">${n.tags.map(esc).join(' · ')}</div>` : ''}</section>`;
   };
   return `<div class="${cls}">${cover}${notes.map(one).join('')}</div>`;
@@ -1591,7 +1719,8 @@ document.addEventListener('click', async ev => {
     case 'nundo': notizRueckgaengig(); break;
     case 'gundo': loeschenRueckgaengig(); break;
     case 'erubneu': S.newRub = true; render(); break;
-    case 'eimgrm': merken(); S.edit.bilder.splice(+el.dataset.i, 1); render(); break;
+    case 'eimgrm': merken(); S.edit.bilder.splice(+el.dataset.i, 1); S.edit.cur = null; render(); break;
+    case 'etitel': { merken(); const i = +el.dataset.i; S.edit.bilder = S.edit.bilder.map((b, j) => j === i ? Object.assign({}, b, { tb: !b.tb }) : b.tb ? Object.assign({}, b, { tb: false }) : b); render(); break; }
     case 'del':
       if (!S.delConfirm) { S.delConfirm = true; render(); break; }
       { const id = S.edit.id; const alt = S.byId.get(id);

@@ -364,3 +364,35 @@ label.btn { cursor: pointer; }
 .zeit-text { display: flex; justify-content: space-between; margin-top: 6px; }
 .cnt .pdfbtn { display: inline-flex; align-items: center; gap: 6px; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .cnt { align-items: center; }
+.fbtn { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Bilder im Text: Bilder stehen an ihrer Stelle, Bildunterschrift darunter */
+.imgs { margin: 6px 0 20px; }
+.imgs figure, .doc .d-imgs figure { margin: 0; }
+.imgs button { width: 100%; }
+.imgs.eins { grid-template-columns: 1fr; }
+.imgs.eins button { aspect-ratio: auto; }
+.imgs.eins img { height: auto; max-height: 75vh; object-fit: contain; }
+.imgs figcaption { font-size: 13px; line-height: 1.45; margin-top: 6px; }
+.txt + .imgs { margin-top: 2px; }
+.imgs + .txt { margin-top: 0; }
+/* Bearbeiten */
+.ed-x.zw { min-height: 52px; }
+.edimgs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 14px; }
+.edimgs.eins { grid-template-columns: 1fr; }
+.edfig { margin: 0; position: relative; min-width: 0; }
+.edfig .edimg-b { display: block; width: 100%; border-radius: 3px; overflow: hidden; }
+.edfig .edimg-b img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.edimgs.eins .edfig .edimg-b img { aspect-ratio: auto; max-height: 60vh; object-fit: contain; }
+.edfig .x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--fg); color: var(--bg); display: flex; align-items: center; justify-content: center; }
+.edfig .x .ic { width: 12px; height: 12px; }
+.edfig .cap { display: block; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit;
+  font-size: 13px; line-height: 1.45; padding: 6px 0 0; outline: none; }
+.edfig .cap::placeholder { color: var(--fg); opacity: 1; font-style: italic; }
+.edfig .tbb { font-size: 13px; padding: 4px 0 0; font-style: italic; }
+.edfig .tbb.on { font-style: normal; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+/* Druck */
+.doc .d-imgs { margin: 3mm 0 4mm; }
+.doc .d-imgs figure { break-inside: avoid; page-break-inside: avoid; max-width: 100%; }
+.doc .d-imgs figcaption { font-size: .85em; margin-top: 1.5mm; max-width: 100%; }

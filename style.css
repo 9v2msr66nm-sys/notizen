@@ -478,3 +478,4 @@ body.mit-fmt .view { padding-bottom: 120px; }
 /* Aktive Linie: gestrichelt schwarz (Wunsch Lisa), inaktive blass gestrichelt */
 .zieh-hilfe.an { background: repeating-linear-gradient(var(--fg) 0 6px, transparent 6px 12px); opacity: 1; width: 2px; box-shadow: none; }
 .zieh-linie { background: repeating-linear-gradient(90deg, var(--fg) 0 6px, transparent 6px 12px); box-shadow: none; height: 2px; }
+.fmt-farben[hidden] { display: none; }

@@ -908,6 +908,7 @@ function grossMachen() {
     t.data = t.data.slice(0, a) + t.data.slice(a, e).toLocaleUpperCase('de-CH') + t.data.slice(e);
   }
 }
+const FMT = { gebunden: false, zustand: null, lage: null };
 function fmtBinden(felder, geaendert) {
   const bar = $('#fmtbar'); if (!bar) return;
   try { document.execCommand('styleWithCSS', false, false); } catch (e) { }
@@ -922,8 +923,13 @@ function fmtBinden(felder, geaendert) {
     f.addEventListener('blur', () => setTimeout(() => { if (!felder.includes(document.activeElement)) { bar.hidden = true; document.body.classList.remove('mit-fmt'); bar.querySelector('.fmt-farben').hidden = true; } }, 150));
     f.addEventListener('paste', ev => { ev.preventDefault(); const t = (ev.clipboardData || window.clipboardData).getData('text/plain'); document.execCommand('insertText', false, t); });
   });
-  document.addEventListener('selectionchange', zustand);
-  if (vv) { vv.addEventListener('resize', lage); vv.addEventListener('scroll', lage); }
+  // Nur einmal pro App-Start an Dokument und Bildschirm hängen; sie rufen immer die aktuelle Leiste auf
+  FMT.zustand = zustand; FMT.lage = lage;
+  if (!FMT.gebunden) {
+    FMT.gebunden = true;
+    document.addEventListener('selectionchange', () => FMT.zustand && document.contains($('#fmtbar')) && FMT.zustand());
+    if (vv) { const l = () => FMT.lage && FMT.lage(); vv.addEventListener('resize', l); vv.addEventListener('scroll', l); }
+  }
   // Auswahl merken, falls das Feld beim Antippen der Leiste den Fokus verliert
   let bereich = null;
   // Auf dem iPhone darf touchstart nicht blockiert werden, sonst kommt kein Antippen an.

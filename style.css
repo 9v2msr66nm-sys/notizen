@@ -396,3 +396,78 @@ label.btn { cursor: pointer; }
 .doc .d-imgs { margin: 3mm 0 4mm; }
 .doc .d-imgs figure { break-inside: avoid; page-break-inside: avoid; max-width: 100%; }
 .doc .d-imgs figcaption { font-size: .85em; margin-top: 1.5mm; max-width: 100%; }
+.ch .sb { display: inline-flex; align-items: center; padding: 5px 4px; }
+.ch .sb:first-child { padding-left: 12px; }
+.ch .sb:last-child { padding-right: 12px; }
+.ch .sb + .sb { padding-left: 2px; }
+.anleitung .p .gross { text-transform: uppercase; letter-spacing: .06em; }
+
+/* Bild mit Abschrift als Paar: Handy untereinander, Druck nebeneinander */
+.paar { margin-top: 20px; }
+.paar .imgs { margin-top: 0; }
+.paar .imgs.eins button { aspect-ratio: auto; }
+.paar .imgs.eins img { height: auto; max-height: 70vh; object-fit: contain; }
+.ab { margin-top: 14px; }
+.ab .k, .abl .k, .doc .d-ab .k { display: block; font-size: 13px; font-weight: 400; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+.ab p { margin: 0 0 10px; font-size: 13px; line-height: 1.6; }
+.abl { display: block; margin-top: 10px; }
+.edfig .bxe { display: block; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px;
+  line-height: 1.6; padding: 0; outline: none; resize: none; overflow: hidden; }
+.edfig .bxe::placeholder { color: var(--fg); opacity: 1; font-style: italic; }
+.doc .d-paar { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 5mm; align-items: start; break-inside: avoid; page-break-inside: avoid; }
+.doc .d-paar figure { margin: 0; }
+.doc .d-paar img { display: block; width: 100%; height: auto; }
+.doc .d-paar figcaption { font-size: .85em; margin-top: 1.5mm; }
+.doc .d-ab .k { font-size: 6.5pt; font-weight: 500; letter-spacing: .08em; margin-bottom: 2mm; }
+.doc .d-ab p { margin: 0 0 2.5mm; }
+
+/* Formatierter Text */
+.ed-x { white-space: pre-wrap; word-wrap: break-word; -webkit-user-select: text; user-select: text; }
+.ed-x.leer::before { content: attr(data-ph); font-style: italic; pointer-events: none; position: absolute; }
+.ed-x { position: relative; }
+.ed-x ul, .ed-x ol, .txt ul, .txt ol, .doc .d-txt ul, .doc .d-txt ol { margin: 0; padding-left: 1.6em; }
+.txt ul, .txt ol { margin: 0 0 12px; }
+.doc .d-txt ul, .doc .d-txt ol { margin: 0 0 2.5mm; }
+.ed-x blockquote { margin: 0 0 0 1.5em; padding: 0; border: 0; }
+.ed-x span[style*="background"], .mk { color: #000; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.fmtbar { position: fixed; left: 0; right: 0; top: 0; z-index: 40; background: var(--bg); padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px) * 0);
+  will-change: transform; }
+.fmtbar[hidden] { display: none; }
+.fmt-reihe, .fmt-farben { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.fmt-farben { padding-top: 4px; }
+.fmtbar .fb { flex: none; min-width: 38px; height: 38px; border-radius: 19px; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; color: var(--fg); }
+.fmtbar .fb.on { background: var(--fg); color: var(--bg); }
+.fmtbar .fsw { width: 20px; height: 20px; border-radius: 50%; display: block; background: conic-gradient(#f3e7a1 0 25%, #f3cdc6 0 50%, #c8daf0 0 75%, #ddd1ee 0); }
+.fmtbar .fsw.leer { background: transparent; box-shadow: inset 0 0 0 1px var(--fg); }
+body.mit-fmt .view { padding-bottom: 120px; }
+/* Fett nur im Notiztext selbst (Wunsch Lisa); sonst gilt: kein Halbfett */
+#app .txt b, #app .txt b span, #app .txt strong, #app .ed-x b, #app .ed-x b span, #app .ed-x strong, #app .ed-x strong span { font-weight: 700; }
+
+/* Bildreihen: drei Grössen (ein Drittel, Hälfte, ganz), Lage links / Mitte / rechts */
+.reihe { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin: 6px 0 20px; }
+.reihe.l-l { justify-content: flex-start; } .reihe.l-m { justify-content: center; } .reihe.l-r { justify-content: flex-end; }
+.reihe > figure { margin: 0; min-width: 0; flex: none; }
+.reihe > .g1 { width: 100%; } .reihe > .g2 { width: calc((100% - 10px) / 2); } .reihe > .g3 { width: calc((100% - 20px) / 3); }
+.reihe button { display: block; width: 100%; border-radius: 3px; overflow: hidden; aspect-ratio: auto; }
+.reihe img { display: block; width: 100%; height: auto; max-height: 80vh; object-fit: contain; border-radius: 3px; }
+.txt + .reihe { margin-top: 2px; }
+.reihe + .txt { margin-top: 0; }
+.edimgs.reihe { display: flex; margin: 6px 0 6px; }
+.reihe .edfig .edimg-b img { aspect-ratio: auto; max-height: 70vh; object-fit: contain; }
+.edfig img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.edfig { touch-action: pan-y; transition: width .15s ease; }
+.edfig.zieht { opacity: .3; }
+.edfig.kante-l { box-shadow: -4px 0 0 var(--fg), -10px 0 14px -4px var(--fg); }
+.edfig.kante-r { box-shadow: 4px 0 0 var(--fg), 10px 0 14px -4px var(--fg); }
+.zieh-geist { position: fixed; left: 0; top: 0; width: 90px; z-index: 60; pointer-events: none; border-radius: 3px; opacity: .85; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+.zieh-linie { position: fixed; height: 3px; background: var(--fg); z-index: 59; pointer-events: none; border-radius: 2px; box-shadow: 0 0 10px var(--fg); }
+.lage { display: flex; gap: 4px; margin: 0 0 14px; }
+.lage button { width: 34px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 15px; color: var(--fg); }
+.lage button.on { background: var(--fg); color: var(--bg); }
+.lage .ic { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.doc .d-imgs.reihe { display: flex; flex-wrap: wrap; gap: 4mm; margin-top: 5mm; }
+.doc .d-imgs.reihe > .g1 { width: 100%; } .doc .d-imgs.reihe > .g2 { width: calc((100% - 4mm) / 2); } .doc .d-imgs.reihe > .g3 { width: calc((100% - 8mm) / 3); }
+.doc .d-imgs.reihe img, .doc.b-klein .d-imgs.reihe img, .doc.b-mittel .d-imgs.reihe img, .doc.b-gross .d-imgs.reihe img { width: 100%; height: auto; object-fit: contain; }
+.doc.b-klein .d-imgs.reihe img { max-height: 60mm; } .doc.b-mittel .d-imgs.reihe img { max-height: 110mm; } .doc.b-gross .d-imgs.reihe img { max-height: 180mm; }
+.zieh-hilfe { position: fixed; top: 0; bottom: 0; width: 2px; z-index: 58; pointer-events: none; background: repeating-linear-gradient(var(--fg) 0 6px, transparent 6px 12px); opacity: .35; }
+.zieh-hilfe.an { opacity: 1; background: var(--fg); width: 3px; box-shadow: 0 0 10px var(--fg); }

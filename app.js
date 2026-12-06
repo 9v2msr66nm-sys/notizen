@@ -90,8 +90,8 @@ const S = {
   q: '', rub: null, limit: 80, homeScroll: 0,
   sheet: null, edit: null, lb: null, tagInput: false, newRub: false, delConfirm: false,
   print: Object.assign({ fmt: 'A4', schrift: 'klein', bild: 'klein', np: false }, JSON.parse(localStorage.getItem('druck') || '{}')),
-  look: Object.assign({ theme: 'auto', ansicht: 'liste', erinnern: 'an', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
-  filter: { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
+  look: Object.assign({ theme: 'auto', start: 'liste', ansicht: 'liste', erinnern: 'an', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
+  filter: { rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
   urls: new Map(), lastSearchMs: null, speicherHinweis: '', rec: null, foto: null, player: null, notizUndo: null, geloescht: null,
 };
 
@@ -106,7 +106,7 @@ function anzeigeTitel(n) {
   const p = parseTitel(n.title);
   if (p && n.rubrik && norm(p.wort) === norm(n.rubrik)) return p.rest;
   if (n.title && n.title.trim()) return n.title.trim();
-  const erste = (n.text || '').trim().split('\n')[0];
+  const erste = mdText(n.text).trim().split('\n')[0];
   return erste ? (erste.length > 60 ? erste.slice(0, 60) + ' …' : erste) : 'Ohne Titel';
 }
 function woerter(s) {
@@ -124,7 +124,7 @@ function kandidaten(n) {
   const p = parseTitel(n.title);
   woerter(p ? p.rest : n.title).forEach(w => add(w, 2));
   // Am Satzanfang ist auch ein Verb gross geschrieben («Schweigt.»): solche Wörter nur zählen, wenn sie nicht wie ein Verb enden
-  String(n.text || '').split(/(?<=[.!?:–-])\s+|\n+/).forEach(satz => {
+  mdText(n.text).split(/(?<=[.!?:–-])\s+|\n+/).forEach(satz => {
     const anfang = satz.replace(/^[^\p{L}]+/u, ''); woerter(satz).forEach((w, i) => { if (i === 0 && anfang.startsWith(w) && /(t|st|en|te|ten)$/.test(w) && !/(ung|heit|keit|schaft|nis)$/.test(w)) return; add(w, 1); });
   });
   return zaehl;
@@ -147,7 +147,7 @@ function vorschlaege(n) {
   const out = []; const gesehen = new Set();
   const nimm = t => { const k = norm(t); if (schon.has(k) || nein.has(k) || gesehen.has(k)) return; gesehen.add(k); out.push(t); };
   // 1. Vorhandene Schlagwörter haben Vorrang
-  const inhalt = norm(n.title + ' ' + n.text);
+  const inhalt = norm(n.title + ' ' + mdText(n.text));
   for (const [k, t] of vorhanden) if (new RegExp('(^|[^a-z])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(inhalt)) nimm(t);
   // 2. Hauptwörter aus der Notiz; ähnliche werden auf vorhandene Schlagwörter umgelenkt
   const kand = [...kandidaten(n)].sort((a, b) => b[1] - a[1]);
@@ -167,7 +167,7 @@ function rubrikVorschlag(n) {
   return null;
 }
 function index(n) {
-  n._s = norm([n.title, n.text, (n.tags || []).join(' '), n.rubrik || '', (n.bilder || []).map(b => b.u || '').join(' ')].join(' '));
+  n._s = norm([n.title, mdText(n.text), (n.tags || []).join(' '), n.rubrik || '', (n.bilder || []).map(b => (b.u || '') + ' ' + (b.x || '')).join(' ')].join(' '));
   n._w = new Map();
   for (const w of kandidaten(n).keys()) n._w.set(w.toLowerCase(), w);
   for (const t of n.tags || []) n._w.set(t.toLowerCase(), t);
@@ -225,6 +225,7 @@ async function start() {
   try { await DB.open(); } catch (e) { S.speicherHinweis = 'Dieser Browser erlaubt kein Speichern. Änderungen gehen beim Neuladen verloren.'; }
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
   let notes = (await DB.all('notes')) || [];
+  const sam = await DB.get('meta', 'sammlungen'); S.sammlungen = (sam && sam.v) || [];
   const meta = await DB.get('meta', 'rubriken');
   if (meta) S.rubriken = meta.v;
   const seeded = await DB.get('meta', 'startnotizen');
@@ -249,11 +250,22 @@ async function start() {
   for (const n of S.notes) if ((n.bilder || []).some(b => b.b) || (n.audio || []).length) await blobUrlsLaden(n);
   window.addEventListener('popstate', e => { S.route = (e.state && e.state.r) || '#/'; routeGeaendert(); });
   S.routeFn = () => {
-    const p = teile(); if (S.notizUndo && !(p[0] === 'n' && p[1] === S.notizUndo.id)) S.notizUndo = null;
+    const p = teile(); if (S.notizUndo && !(p[0] === 'n' && p[1] === S.notizUndo.id)) {
+      // Gelöschte Tonaufnahmen erst endgültig entfernen, wenn «Rückgängig» nicht mehr geht.
+      const u = S.notizUndo, n = S.byId.get(u.id), da = new Set(((n && n.audio) || []).map(a => a.a));
+      const weg = (u.daten.audio || []).map(a => a.a).filter(x => x && !da.has(x));
+      if (weg.length) DB.del('blobs', weg).catch(() => { });
+      S.notizUndo = null;
+    }
     if (S.geloescht && p.length) S.geloescht = null;
     S.sheet = null; S.tagInput = false; S.newRub = false; S.delConfirm = false; S.foto = null;
     if (S.player) { S.player.audio.pause(); S.player = null; } render(); };
+  // Startansicht (Einstellungen): Übersicht, Bilder, gleich schreiben oder gleich sprechen.
+  const sa = S.look.start;
+  if (sa === 'bilder') S.look.ansicht = 'bilder'; else if (sa === 'liste') S.look.ansicht = 'liste';
   render();
+  if (sa === 'schreiben') geh('#/neu');
+  else if (sa === 'sprechen') aufnahmeStarten('neu');
 }
 async function startnotizenLaden() {
   try {
@@ -381,6 +393,9 @@ function lookSpeichern() { localStorage.setItem('notizen-look', JSON.stringify(S
 function lookAnwenden() {
   const t = S.look.theme; if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
 }
+// «Noch offen»: Notizen ohne Rubrik, mit einem Rubrik-Vorschlag, oder noch ganz ohne Schlagwort,
+// obwohl die App welche vorschlägt. Wer schon Schlagwörter gesetzt hat, hat sich mit der Notiz befasst.
+function nochOffen(n) { return !n.rubrik || !!rubrikVorschlag(n) || (!(n.tags || []).length && vorschlaege(n).length > 0); }
 function gefiltert(arr = S.notes) {
   const f = S.filter;
   return arr.filter(n =>
@@ -388,6 +403,7 @@ function gefiltert(arr = S.notes) {
     (!f.tags.length || (n.tags || []).some(t => f.tags.includes(t))) &&
     (!f.jahre.length || f.jahre.includes(jahrVon(n))) &&
     (!f.zeit || (monatVon(n.created) >= f.zeit[0] && monatVon(n.created) <= f.zeit[1])) &&
+    (!f.offen || nochOffen(n)) &&
     (!f.mit.length || f.mit.some(m => m === 'fotos' ? (n.bilder || []).length : m === 'ton' ? (n.audio || []).length
       : !(n.bilder || []).length && !(n.audio || []).length)));
 }
@@ -404,10 +420,13 @@ function sortiert(arr) {
 }
 function blasen() {
   const f = S.filter, out = [];
+  const sam = (S.sammlungen || []).find(x => filterGleich(x.f, f));
+  if (sam && teile()[0] !== 'filter') return [{ g: 'sammlung', label: sam.name }];
   f.rubriken.forEach(v => out.push({ g: 'rubriken', v, label: v === '∅' ? 'Ohne Rubrik' : v }));
   f.tags.forEach(v => out.push({ g: 'tags', v, label: v }));
   f.mit.forEach(v => out.push({ g: 'mit', v, label: MIT.find(m => m[0] === v)[1] }));
   f.jahre.forEach(v => out.push({ g: 'jahre', v, label: v }));
+  if (f.offen) out.push({ g: 'offen', label: 'Noch offen' });
   if (f.zeit) out.push({ g: 'zeit', label: f.zeit[0] === f.zeit[1] ? monatKurz(f.zeit[0]) : `${monatKurz(f.zeit[0])} – ${monatKurz(f.zeit[1])}` });
   return out;
 }
@@ -418,6 +437,25 @@ function tagZahlen(arr = S.notes) {
 function zaehlText() {
   const n = gefiltert().length, alle = S.notes.length;
   return n === alle ? `Alle ${alle} ${alle === 1 ? 'Notiz' : 'Notizen'}` : `${n} von ${alle} Notizen`;
+}
+// ---------- Sammlungen: gespeicherte Filter, die sich von selbst füllen ----------
+const filterLeer = () => ({ rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false });
+const filterKopie = f => JSON.parse(JSON.stringify(f));
+const filterGleich = (a, b) => JSON.stringify(Object.assign(filterLeer(), a)) === JSON.stringify(Object.assign(filterLeer(), b));
+async function sammlungenSpeichern() { await DB.put('meta', { k: 'sammlungen', v: S.sammlungen }); }
+function sammlungHtml(f) {
+  const liste = S.sammlungen || [], aktiv = liste.find(x => filterGleich(x.f, f));
+  const filterAn = blasen().length > 0;
+  let h = '';
+  if (liste.length) h += `<div class="fk">Sammlungen</div><div class="chips">${liste.map((x, i) => {
+    const on = x === aktiv;
+    if (on && S.samWeg === i) return `<span class="ch on">${esc(x.name)}</span><button class="txtbtn" data-act="samweg" data-i="${i}">Wirklich entfernen?</button>`;
+    return `<span class="ch${on ? ' on' : ''}" style="padding:0"><button class="sb" data-act="samwahl" data-i="${i}">${esc(x.name)}</button>${on ? `<button class="sb" data-act="samweg" data-i="${i}" aria-label="Sammlung ${esc(x.name)} entfernen">${ic('x', 'xs')}</button>` : ''}</span>`;
+  }).join('')}</div>`;
+  if (filterAn && !aktiv) h += S.samNeu
+    ? `<div class="row" style="margin-top:10px"><input id="saminp" class="umb" placeholder="Name der Sammlung, z.B. Film RENN" enterkeyhint="done" autocomplete="off"></div>`
+    : `<div class="chips" style="margin-top:10px"><button class="ch add" data-act="samneu">+ Als Sammlung speichern</button></div>`;
+  return h;
 }
 function viewFilter() {
   const f = S.filter, so = S.look.sort;
@@ -435,6 +473,10 @@ function viewFilter() {
       <span><span class="k">Sortieren</span>${S.sortOffen ? '' : `<span class="sortv">${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${pfeil(so.dir)}</span>`}</span>${ic(S.sortOffen ? 'chevU' : 'chevD', 'sm')}
     </button>
     ${S.sortOffen ? `<div class="sortlist">${SORTS.map(([k, l]) => `<button class="row" data-act="sort" data-v="${k}"><span${k === so.by ? ' class="b"' : ''}>${l}</span>${k === so.by ? pfeil(so.dir) : ''}</button>`).join('')}</div>` : ''}
+    ${sammlungHtml(f)}
+    <div class="fk">Aufräumen</div>
+    <div class="chips"><button class="ch${f.offen ? ' on' : ''}" data-act="foffen">Noch offen</button></div>
+    <p class="small" style="margin-top:8px">Notizen ohne Rubrik oder noch ohne Schlagwort, obwohl die App welche vorschlägt.</p>
     <div class="fk">Rubrik</div>
     <div class="chips">${S.rubriken.map(r => chip('rubriken', r, r)).join('')}${ohne ? chip('rubriken', '∅', 'Ohne Rubrik') : ''}</div>
     ${tz.length ? `<div class="fk">Schlagwörter</div>
@@ -490,6 +532,9 @@ function viewEinstellungen(teil) {
       <span class="ttl">Einstellungen</span><span class="ib"></span></header>
     <div class="k">Erscheinungsbild</div>
     ${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']])}
+    <div class="k mt">Beim Öffnen</div>
+    ${seg('start', [['liste', 'Liste'], ['bilder', 'Bilder'], ['schreiben', 'Schreiben'], ['sprechen', 'Sprechen']])}
+    <p class="small hint">${lk.start === 'sprechen' ? 'Die App beginnt gleich mit einer Sprachnotiz. Falls das iPhone es nicht erlaubt, tippst du einmal aufs Mikrofon.' : lk.start === 'schreiben' ? 'Die App öffnet gleich eine leere Notiz.' : 'Womit die App beginnt, wenn du sie öffnest.'}</p>
     <div class="k mt">Ordnung</div>
     <button class="row" data-act="go" data-h="#/einstellungen/rubriken"><span>Rubriken verwalten</span>${ic('chevR', 'sm')}</button>
     <button class="row" data-act="go" data-h="#/einstellungen/schlagwoerter"><span>Schlagwörter verwalten</span>${ic('chevR', 'sm')}</button>
@@ -521,8 +566,8 @@ function viewVerwalten(teil) {
   return `<div class="view v-einst">
     <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
       <span class="ttl">${rub ? 'Rubriken' : 'Schlagwörter'}</span><span class="ib"></span></header>
-    <p class="p hint">${rub ? 'Mit dem Stift benennst du eine Rubrik um. Sie ändert sich dann bei allen Notizen, die sie haben. Gibst du den Namen einer anderen Rubrik ein, werden beide zusammengelegt.'
-      : 'Mit dem Stift benennst du ein Schlagwort um. Gibst du den Namen eines anderen Schlagworts ein, werden beide zusammengelegt. Ein entferntes Schlagwort schlägt die App bei diesen Notizen nicht mehr vor.'}</p>
+    <p class="p hint">${rub ? 'Eine Rubrik sagt, was für eine Art Notiz es ist, z.B. Film, Tagebuch oder Atelier. Jede Notiz hat höchstens eine. Mit dem Stift benennst du eine Rubrik um. Sie ändert sich dann bei allen Notizen, die sie haben. Gibst du den Namen einer anderen Rubrik ein, werden beide zusammengelegt.'
+      : 'Ein Schlagwort sagt, worum es geht, z.B. Bahnhof, Hände oder Licht. Eine Notiz kann viele haben. Mit dem Stift benennst du ein Schlagwort um. Gibst du den Namen eines anderen Schlagworts ein, werden beide zusammengelegt. Ein entferntes Schlagwort schlägt die App bei diesen Notizen nicht mehr vor.'}</p>
     ${liste.length ? liste.map(zeile).join('') : `<p class="empty">${rub ? 'Noch keine Rubriken.' : 'Noch keine Schlagwörter. Die App schlägt sie bei jeder Notiz vor.'}</p>`}
     ${rub ? (neu ? `<div class="row"><input id="umb" class="umb" value="" placeholder="Neue Rubrik" enterkeyhint="done" autocomplete="off"></div>`
       : `<div class="chips mt"><button class="ch add" data-act="umb" data-k="rub" data-v="">+ Neue Rubrik</button></div>`) : ''}
@@ -592,7 +637,16 @@ function listeRendern() {
   }
   if (S.look.ansicht === 'bilder') {
     // Bilder-Ansicht: alle Fotos der Notizen, 3 pro Reihe. Antippen öffnet die Notiz.
-    const kacheln = arr.flatMap(n => (n.bilder || []).map(b => ({ n, b })));
+    // Jedes Bild nur einmal, auch wenn es in mehreren Notizen vorkommt. Nach Datum sortiert zählt die neueste Verwendung.
+    const datum = n => so.by === 'bearbeitet' ? (n.updated || n.created) : n.created;
+    const nachDatum = so.by === 'erstellt' || so.by === 'bearbeitet';
+    const proBild = new Map();
+    for (const n of arr) for (const b of n.bilder || []) {
+      const k = b.b || b.full || b.url || Math.random(); const da = proBild.get(k);
+      if (!da) proBild.set(k, { n, b }); else if (nachDatum && datum(n) > datum(da.n)) proBild.set(k, { n, b });
+    }
+    let kacheln = [...proBild.values()];
+    if (nachDatum) kacheln.sort((x, y) => (datum(y.n) - datum(x.n)) * (so.dir === 'asc' ? -1 : 1));
     if (!kacheln.length) { el.innerHTML = html + `<p class="empty">In diesen Notizen gibt es noch keine Fotos.</p>`; return; }
     const grenze = S.limit * 2;
     html += `<div class="kacheln">${kacheln.slice(0, grenze).map(({ n, b }) => `<button class="kachel" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}" aria-label="${esc(anzeigeTitel(n))}"><img src="${esc(bildUrl(b, false))}" alt="" loading="lazy"></button>`).join('')}</div>`;
@@ -604,7 +658,7 @@ function listeRendern() {
     for (const n of arr.slice(0, S.limit)) {
       const g = gruppeVon(n);
       if (g && g !== gruppe) { html += `<div class="k month">${esc(g)}</div>`; gruppe = g; }
-      const ex = (n.text || '').replace(/\s+/g, ' ').trim();
+      const ex = mdText(n.text).replace(/\s+/g, ' ').trim();
       html += `<button class="nit" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}">${thumb(n)}
         <span class="nit-t"><b>${esc(anzeigeTitel(n))}</b>${ex ? `<span class="ex">${esc(ex)}</span>` : ''}
         <span class="meta">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtKurz(n.created))}${n.bilder && n.bilder.length ? ` · ${n.bilder.length} ${n.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}</span></span></button>`;
@@ -619,7 +673,7 @@ function listeRendern() {
 // ---------- Bilder im Text ----------
 // Jedes Bild hat seine Stelle im Text: p = Anzahl Zeichen davor. Bilder ohne Stelle (ältere Notizen) stehen am Schluss.
 // Der Text selbst bleibt ganz normaler Text, so funktionieren Suche, Vorschläge und Sicherung wie bisher.
-// u = Bildunterschrift, tb = Titelbild für die Übersicht.
+// u = Bildunterschrift, x = Abschrift (erkannter Text, gehört zum Bild), tb = Titelbild für die Übersicht.
 const bildStelle = (b, len) => Math.max(0, Math.min(len, b.p == null ? len : b.p));
 const bkey = b => b.b || b.url || b.full;
 function abschnitte(text, bilder) {
@@ -656,19 +710,398 @@ function textEinfuegen(e, stelle, neu) {
     const q = p <= stelle ? Math.min(p, vor.length) : nach ? ende + 2 + Math.max(0, p - stelle - w) : ende;
     return q === b.p ? b : Object.assign({}, b, { p: q });
   });
+  e.audio = (e.audio || []).map(a => {
+    const p = bildStelle(a, len);
+    const q = p <= stelle ? Math.min(p, vor.length) : nach ? ende + 2 + Math.max(0, p - stelle - w) : ende;
+    return q === a.p ? a : Object.assign({}, a, { p: q });
+  });
   e.text = vor + (vor ? '\n\n' : '') + neu + (nach ? '\n\n' + nach : '');
 }
 const absaetze = t => (t || '').split(/\n{2,}/).filter(x => x.trim()).map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
+// ---------- Formatierter Text ----------
+// Gespeichert wird weiterhin schlichter Text mit wenigen Zeichen (wie Markdown):
+// **fett**, *kursiv*, __unterstrichen__, {{gelb|markiert}}, Zeilen mit «- » (Liste) oder «1. » (Nummern),
+// Tabulator vorne = Einzug. So bleiben Suche, Vorschläge und Sicherung wie bisher.
+// Beim Schreiben sieht man die Formatierung direkt (Feld mit contenteditable).
+const FARBEN = { gelb: '#f3e7a1', rosa: '#f3cdc6', blau: '#c8daf0', lila: '#ddd1ee' };
+const ZEILE = /^(\t*)(?:([-*•]) |(\d+)[.)] )?/;
+function mdZeile(l) {
+  let m = l.match(/^( {2,})(?=(?:[-*•]|\d+[.)]) )/); if (m) l = '\t'.repeat(Math.floor(m[1].length / 2)) + l.slice(m[1].length);
+  m = l.match(ZEILE);
+  return { ein: m[1].length, typ: m[2] ? 'ul' : m[3] ? 'ol' : null, rest: l.slice(m[0].length) };
+}
+function mdScan(s, text, mark) {
+  const m = { b: 0, i: 0, u: 0, f: null }; let buf = '';
+  const flush = () => { if (buf) { mark(buf, m); buf = ''; } };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\' && i + 1 < s.length && /[\\*_{}]/.test(s[i + 1])) { buf += s[++i]; continue; }
+    if (s.startsWith('**', i)) { flush(); m.b ^= 1; i++; continue; }
+    if (s.startsWith('__', i)) { flush(); m.u ^= 1; i++; continue; }
+    if (c === '*' && (m.i || /\S/.test(s[i + 1] || ''))) { flush(); m.i ^= 1; continue; }
+    if (s.startsWith('{{', i)) { const j = s.indexOf('|', i); const f = j > 0 ? s.slice(i + 2, j) : ''; if (FARBEN[f]) { flush(); m.f = f; i = j; continue; } }
+    if (s.startsWith('}}', i) && m.f) { flush(); m.f = null; i++; continue; }
+    buf += c;
+  }
+  flush();
+}
+function mdInline(s) {
+  let h = '';
+  mdScan(s, true, (t, m) => {
+    let x = esc(t);
+    if (m.i) x = `<i>${x}</i>`; if (m.b) x = `<b>${x}</b>`; if (m.u) x = `<u>${x}</u>`;
+    if (m.f) x = `<span class="mk" style="background-color:${FARBEN[m.f]}">${x}</span>`;
+    h += x;
+  });
+  return h;
+}
+// Reiner Text ohne Formatierungszeichen (für Suche, Vorschau, Vorschläge)
+function mdText(s) {
+  return String(s || '').split('\n').map(l => { const z = mdZeile(l); let t = ''; mdScan(z.rest, true, x => { t += x; }); return (z.typ === 'ul' ? '• ' : '') + t; }).join('\n');
+}
+// Für Ansicht und Druck: Absätze, Listen, Einzüge
+function mdHtml(text) {
+  const zeilen = String(text || '').split('\n');
+  let h = '', stapel = [], absatz = [];
+  const absatzEnde = () => { if (absatz.length) { h += absatz.map(a => a.ein ? `<p style="margin-left:${a.ein * 1.5}em">${a.h}</p>` : `<p>${a.h}</p>`).join('').replace(/<\/p><p>/g, '<br>'); absatz = []; } };
+  const listenZu = (bis) => { while (stapel.length > bis) h += `</li></${stapel.pop().t}>`; };
+  for (const l of zeilen) {
+    if (!l.trim()) { absatzEnde(); listenZu(0); continue; }
+    const z = mdZeile(l);
+    if (z.typ) {
+      absatzEnde();
+      const d = z.ein + 1;
+      listenZu(d);
+      if (stapel.length === d && stapel[d - 1].t !== z.typ) listenZu(d - 1);
+      if (stapel.length === d) h += '</li>';
+      while (stapel.length < d) { h += `<${z.typ}>`; stapel.push({ t: z.typ }); }
+      h += `<li>${mdInline(z.rest)}`;
+    } else {
+      listenZu(0);
+      // Zeilen eines Absatzes mit gleichem Einzug gehören zusammen
+      if (absatz.length && absatz[absatz.length - 1].ein !== z.ein) absatzEnde();
+      if (absatz.length) absatz[absatz.length - 1].h += '<br>' + mdInline(z.rest); else absatz.push({ ein: z.ein, h: mdInline(z.rest) });
+    }
+  }
+  absatzEnde(); listenZu(0);
+  return h;
+}
+// Für das Schreibfeld: jede Zeile ein Block, Listen als echte Listen, Einzug als blockquote
+function mdEditHtml(text) {
+  let h = ''; const stapel = [];
+  const zu = bis => { while (stapel.length > bis) h += `</li></${stapel.pop()}>`; };
+  for (const l of String(text || '').split('\n')) {
+    const z = mdZeile(l);
+    if (z.typ) {
+      const d = z.ein + 1;
+      zu(d);
+      if (stapel.length === d && stapel[d - 1] !== z.typ) zu(d - 1);
+      if (stapel.length === d) h += '</li>';
+      while (stapel.length < d) { h += `<${z.typ}>`; stapel.push(z.typ); if (stapel.length < d) h += '<li>'; }
+      h += `<li>${mdInline(z.rest) || '<br>'}`;
+    } else {
+      zu(0);
+      const inner = `<div>${mdInline(z.rest) || '<br>'}</div>`;
+      h += z.ein ? '<blockquote>'.repeat(z.ein) + inner + '</blockquote>'.repeat(z.ein) : inner;
+    }
+  }
+  zu(0);
+  return h;
+}
+function farbeName(css) {
+  const m = String(css || '').match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+  let rgb;
+  if (m) { if (m[4] != null && +m[4] === 0) return null; rgb = [+m[1], +m[2], +m[3]]; }
+  else if (/^#[0-9a-f]{6}$/i.test(css)) rgb = [1, 3, 5].map(i => parseInt(css.slice(i, i + 2), 16));
+  else return null;
+  if (rgb[0] > 250 && rgb[1] > 250 && rgb[2] > 250) return null;
+  let best = null, bd = 1e9;
+  for (const [n, hx] of Object.entries(FARBEN)) {
+    const c = [1, 3, 5].map(i => parseInt(hx.slice(i, i + 2), 16));
+    const d = c.reduce((s, v, i) => s + (v - rgb[i]) ** 2, 0); if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+// Aus dem Schreibfeld wieder schlichten Text mit Zeichen machen
+function mdAusFeld(root) {
+  const zeilen = []; let segs = null, pre = '';
+  const neu = p => { fertig(); segs = []; pre = p; };
+  const fertig = () => { if (segs) { zeilen.push(pre + mdSegs(segs)); segs = null; } };
+  const vor = ctx => '\t'.repeat(ctx.q + ctx.l.length);
+  function gang(node, mk, ctx) {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { const t = c.data.replace(/ /g, ' ').replace(/\n/g, ' '); if (!t) continue; if (!segs) neu(vor(ctx)); segs.push({ t, mk }); continue; }
+      if (c.nodeType !== 1) continue;
+      const tag = c.nodeName;
+      if (tag === 'BR') { if (segs) fertig(); else zeilen.push(vor(ctx)); continue; }
+      if (tag === 'BLOCKQUOTE') { fertig(); gang(c, mk, { q: ctx.q + 1, l: ctx.l }); fertig(); continue; }
+      if (tag === 'UL' || tag === 'OL') { fertig(); gang(c, mk, { q: ctx.q, l: ctx.l.concat([{ t: tag, n: 0 }]) }); fertig(); continue; }
+      if (tag === 'LI') {
+        fertig(); const L = ctx.l[ctx.l.length - 1] || { t: 'UL', n: 0 }; L.n++;
+        neu('\t'.repeat(ctx.q + Math.max(0, ctx.l.length - 1)) + (L.t === 'OL' ? L.n + '. ' : '- '));
+        gang(c, mk, ctx); fertig(); continue;
+      }
+      if (/^(DIV|P|H\d|SECTION|ARTICLE|PRE)$/.test(tag)) { if (!(segs && !segs.length)) fertig(); gang(c, mk, ctx); fertig(); continue; }
+      if (tag === 'IMG' || tag === 'SCRIPT' || tag === 'STYLE') continue;
+      const st = c.style || {}; const m2 = Object.assign({}, mk);
+      if (tag === 'B' || tag === 'STRONG' || /bold|[6-9]00/.test(st.fontWeight || '')) m2.b = 1;
+      if (tag === 'I' || tag === 'EM' || st.fontStyle === 'italic') m2.i = 1;
+      if (tag === 'U' || /underline/.test(st.textDecoration || st.textDecorationLine || '')) m2.u = 1;
+      if (st.backgroundColor) m2.f = farbeName(st.backgroundColor);
+      gang(c, m2, ctx);
+    }
+  }
+  gang(root, { b: 0, i: 0, u: 0, f: null }, { q: 0, l: [] });
+  fertig();
+  return zeilen.join('\n');
+}
+function mdSegs(segs) {
+  const escT = t => t.replace(/([\\*_{}])/g, '\\$1');
+  const auf = k => k === 'b' ? '**' : k === 'i' ? '*' : k === 'u' ? '__' : '{{' + k.slice(2) + '|';
+  const zu = k => k === 'b' ? '**' : k === 'i' ? '*' : k === 'u' ? '__' : '}}';
+  let s = '', st = [];
+  const liste = mk => [mk.f ? 'f:' + mk.f : null, mk.u ? 'u' : null, mk.b ? 'b' : null, mk.i ? 'i' : null].filter(Boolean);
+  // gleiche Formatierung nebeneinander zusammenlegen
+  const zs = []; for (const g of segs) { const k = liste(g.mk).join(); if (zs.length && zs[zs.length - 1].k === k) zs[zs.length - 1].t += g.t; else zs.push({ t: g.t, k, l: liste(g.mk) }); }
+  for (const g of zs) {
+    if (!g.t.trim()) { s += g.t; continue; }
+    // Leerzeichen am Rand nicht mitformatieren
+    const m = g.t.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    let k = 0; while (k < st.length && g.l.includes(st[k])) k++;
+    while (st.length > k) s += zu(st.pop());
+    s += m[1];
+    for (const x of g.l) if (!st.includes(x)) { s += auf(x); st.push(x); }
+    s += escT(m[2]);
+    if (m[3]) { while (st.length) s += zu(st.pop()); s += m[3]; }
+  }
+  while (st.length) s += zu(st.pop());
+  return s;
+}
+// Werkzeugleiste beim Schreiben. Sie sitzt über der Tastatur.
+function fmtLeisteHtml() {
+  const b = (cmd, label, aria, cls = '') => `<button type="button" class="fb ${cls}" data-fmt="${cmd}" aria-label="${aria}">${label}</button>`;
+  return `<div class="fmtbar" id="fmtbar" hidden>
+    <div class="fmt-reihe">${b('bold', '<b>F</b>', 'Fett')}${b('italic', '<i>K</i>', 'Kursiv')}${b('underline', '<u>U</u>', 'Unterstrichen')}${b('gross', 'AA', 'Grossbuchstaben')}
+    ${b('insertUnorderedList', '•', 'Liste')}${b('insertOrderedList', '1.', 'Nummerierung')}${b('outdent', '⇤', 'Einzug weg')}${b('indent', '⇥', 'Einzug')}${b('farbe', '<span class="fsw"></span>', 'Farbe')}</div>
+    <div class="fmt-farben" hidden>${Object.entries(FARBEN).map(([n, c]) => `<button type="button" class="fb" data-fmt="hilite" data-v="${c}" aria-label="${n}"><span class="fsw" style="background:${c}"></span></button>`).join('')}
+      <button type="button" class="fb" data-fmt="hilite" data-v="transparent" aria-label="Keine Farbe"><span class="fsw leer"></span></button></div>
+  </div>`;
+}
+function grossMachen() {
+  const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed) return;
+  const r = sel.getRangeAt(0);
+  const w = document.createTreeWalker(r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentNode : r.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  const knoten = []; while (w.nextNode()) if (r.intersectsNode(w.currentNode)) knoten.push(w.currentNode);
+  for (const t of knoten) {
+    const a = t === r.startContainer ? r.startOffset : 0, e = t === r.endContainer ? r.endOffset : t.data.length;
+    t.data = t.data.slice(0, a) + t.data.slice(a, e).toLocaleUpperCase('de-CH') + t.data.slice(e);
+  }
+}
+function fmtBinden(felder, geaendert) {
+  const bar = $('#fmtbar'); if (!bar) return;
+  try { document.execCommand('styleWithCSS', false, false); } catch (e) { }
+  const vv = window.visualViewport;
+  const lage = () => { if (bar.hidden) return; const h = bar.offsetHeight; const top = vv ? vv.offsetTop + vv.height - h : innerHeight - h; bar.style.transform = `translateY(${Math.max(0, top)}px)`; };
+  const zustand = () => {
+    bar.querySelectorAll('[data-fmt]').forEach(x => { const c = x.dataset.fmt; if (/^(bold|italic|underline|insertUnorderedList|insertOrderedList)$/.test(c)) { let on = false; try { on = document.queryCommandState(c); } catch (e) { } x.classList.toggle('on', on); } });
+  };
+  let aktiv = null;
+  felder.forEach(f => {
+    f.addEventListener('focus', () => { aktiv = f; bar.hidden = false; document.body.classList.add('mit-fmt'); lage(); zustand(); });
+    f.addEventListener('blur', () => setTimeout(() => { if (!felder.includes(document.activeElement)) { bar.hidden = true; document.body.classList.remove('mit-fmt'); bar.querySelector('.fmt-farben').hidden = true; } }, 150));
+    f.addEventListener('paste', ev => { ev.preventDefault(); const t = (ev.clipboardData || window.clipboardData).getData('text/plain'); document.execCommand('insertText', false, t); });
+  });
+  document.addEventListener('selectionchange', zustand);
+  if (vv) { vv.addEventListener('resize', lage); vv.addEventListener('scroll', lage); }
+  // Auswahl merken, falls das Feld beim Antippen der Leiste den Fokus verliert
+  let bereich = null;
+  const merkeBereich = ev => { ev.preventDefault(); const sel = getSelection(); if (sel.rangeCount && aktiv && aktiv.contains(sel.anchorNode)) bereich = sel.getRangeAt(0).cloneRange(); };
+  bar.addEventListener('pointerdown', merkeBereich);
+  bar.addEventListener('mousedown', merkeBereich);
+  bar.addEventListener('touchstart', merkeBereich, { passive: false });
+  bar.addEventListener('click', ev => {
+    const x = ev.target.closest('[data-fmt]'); if (!x || !aktiv) return;
+    ev.preventDefault();
+    if (document.activeElement !== aktiv) { aktiv.focus(); if (bereich) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(bereich); } }
+    const c = x.dataset.fmt;
+    if (c === 'farbe') { const fa = bar.querySelector('.fmt-farben'); fa.hidden = !fa.hidden; lage(); return; }
+    if (c === 'gross') grossMachen();
+    else if (c === 'hilite') { if (!document.execCommand('hiliteColor', false, x.dataset.v)) document.execCommand('backColor', false, x.dataset.v); bar.querySelector('.fmt-farben').hidden = true; lage(); }
+    else {
+      // Manche Browser setzen die Schreibmarke nach Liste/Einzug an den Zeilenanfang: zurücksetzen, wenn möglich
+      const sel = getSelection();
+      const zahl = (node, off) => { const r = document.createRange(); r.selectNodeContents(aktiv); r.setEnd(node, off); return r.toString().length; };
+      const finde = n => { const w = document.createTreeWalker(aktiv, NodeFilter.SHOW_TEXT); let t, letzte = null; while ((t = w.nextNode())) { letzte = t; if (n <= t.data.length) return [t, n]; n -= t.data.length; } return letzte ? [letzte, letzte.data.length] : null; };
+      const vorher = sel.rangeCount && aktiv.contains(sel.anchorNode) ? [zahl(sel.anchorNode, sel.anchorOffset), zahl(sel.focusNode, sel.focusOffset)] : null;
+      document.execCommand(c, false, null);
+      if (vorher) try { const a = finde(vorher[0]), b = finde(vorher[1]); if (a && b) sel.setBaseAndExtent(a[0], a[1], b[0], b[1]); } catch (e) { }
+    }
+    geaendert(aktiv); zustand();
+  });
+}
+
+function lageIc(v) {
+  const x = v === 'l' ? [3, 3, 3] : v === 'm' ? [6, 4, 6] : [9, 5, 9], w = v === 'l' ? [12, 9, 12] : v === 'm' ? [12, 16, 12] : [12, 15, 12];
+  return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${[7, 12, 17].map((y, k) => `<rect x="${x[k]}" y="${y - 1}" width="${w[k]}" height="2"/>`).join('')}</svg>`;
+}
+function mdStelle(f, node, off) {
+  const r = document.createRange(); r.selectNodeContents(f); r.setEnd(node, off);
+  const d = document.createElement('div'); d.appendChild(r.cloneContents()); return mdAusFeld(d).length;
+}
+function caretBei(x, y) {
+  if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); return r && { node: r.startContainer, off: r.startOffset }; }
+  if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); return p && { node: p.offsetNode, off: p.offset }; }
+  return null;
+}
+// Gesten an Fotos beim Bearbeiten: zwei Finger = Grösse, lange halten = verschieben
+const ZIEH = { st: null, klickWeg: false };
+function gruppeVonBild(e, i) { const st = bildStelle(e.bilder[i], e.text.length); return e.bilder.map((b, k) => k).filter(k => bildStelle(e.bilder[k], e.text.length) === st); }
+function bildGesten() {
+  const e = S.edit; const GR = [3, 2, 1];
+  document.querySelectorAll('.edfig').forEach(fig => {
+    const i = +fig.dataset.i; let d0 = null, gA = 0, gN = 0, lang = null, sx = 0, sy = 0;
+    const abst = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    fig.addEventListener('touchstart', ev => {
+      if (ev.touches.length === 2) {
+        clearTimeout(lang); lang = null; ev.preventDefault();
+        d0 = abst(ev.touches); gA = gN = bildG(e.bilder, gruppeVonBild(e, i), i); return;
+      }
+      if (ev.touches.length !== 1 || ev.target.closest('input, textarea, .x, .tbb')) return;
+      sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+      lang = setTimeout(() => { lang = null; ziehenStart(i, fig, sx, sy); }, 450);
+    }, { passive: false });
+    fig.addEventListener('touchmove', ev => {
+      if (d0 && ev.touches.length === 2) {
+        ev.preventDefault();
+        const q = abst(ev.touches) / d0; let k = GR.indexOf(gA);
+        k += q > 1.6 ? 2 : q > 1.18 ? 1 : q < 0.55 ? -2 : q < 0.85 ? -1 : 0;
+        gN = GR[Math.max(0, Math.min(2, k))];
+        fig.classList.remove('g1', 'g2', 'g3'); fig.classList.add('g' + gN);
+        return;
+      }
+      if (lang) { const t = ev.touches[0]; if (Math.hypot(t.clientX - sx, t.clientY - sy) > 8) { clearTimeout(lang); lang = null; } }
+    }, { passive: false });
+    fig.addEventListener('touchend', ev => {
+      clearTimeout(lang); lang = null;
+      if (d0 && ev.touches.length < 2) {
+        d0 = null; ZIEH.klickWeg = true; setTimeout(() => { ZIEH.klickWeg = false; }, 400);
+        if (gN !== gA) { merken(); e.bilder[i] = Object.assign({}, e.bilder[i], { g: gN }); taktil(); render(); }
+      }
+    });
+    fig.addEventListener('contextmenu', ev => ev.preventDefault());
+  });
+}
+function ziehenStart(i, fig, x, y) {
+  taktil();
+  const gh = document.createElement('img'); gh.src = fig.querySelector('img').src; gh.className = 'zieh-geist'; document.body.appendChild(gh);
+  const linie = document.createElement('div'); linie.className = 'zieh-linie'; linie.hidden = true; document.body.appendChild(linie);
+  fig.classList.add('zieht');
+  // Drei Hilfslinien: links, Mitte, rechts. Zieht man das Foto in seiner Reihe dorthin, ändert sich die Lage der Reihe.
+  const reihe = fig.parentNode.getBoundingClientRect();
+  const hilfen = [['l', reihe.left], ['m', reihe.left + reihe.width / 2], ['r', reihe.right]].map(([v, hx]) => {
+    const d = document.createElement('div'); d.className = 'zieh-hilfe'; d.style.left = (hx - 1) + 'px'; document.body.appendChild(d); return { v, x: hx, el: d };
+  });
+  ZIEH.st = { i, fig, gh, linie, hilfen, ziel: null };
+  ziehenBewegen(x, y);
+}
+function ziehenBewegen(x, y) {
+  const z = ZIEH.st; z.gh.style.transform = `translate(${x - 45}px, ${y - 60}px)`;
+  if (y < 80) scrollBy(0, -14); else if (y > innerHeight - 80) scrollBy(0, 14);
+  document.querySelectorAll('.kante-l, .kante-r').forEach(f => f.classList.remove('kante-l', 'kante-r'));
+  z.linie.hidden = true; z.ziel = null; z.hilfen.forEach(h => h.el.classList.remove('an'));
+  const el = document.elementFromPoint(x, y); if (!el) return;
+  // In der eigenen Reihe: nächste Hilfslinie (links, Mitte, rechts) wählt die Lage
+  const rr = z.fig.parentNode.getBoundingClientRect();
+  const ueberBild = el.closest('.edfig') && el.closest('.edfig') !== z.fig;
+  if (!ueberBild && !el.closest('.ed-x') && y > rr.top - 10 && y < rr.bottom + 10) {
+    const h = z.hilfen.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+    if (Math.abs(h.x - x) < 60) { h.el.classList.add('an'); z.ziel = { art: 'lage', v: h.v }; return; }
+  }
+  const f = el.closest('.edfig');
+  if (f && f !== z.fig) {
+    const r = f.getBoundingClientRect(); const seite = x < r.left + r.width / 2 ? 'l' : 'r';
+    f.classList.add('kante-' + seite); z.ziel = { art: 'bild', j: +f.dataset.i, seite }; return;
+  }
+  const feld = el.closest('.ed-x'); if (!feld) return;
+  const c = caretBei(x, y); if (!c || !feld.contains(c.node)) return;
+  let blk = c.node.nodeType === 1 ? c.node : c.node.parentNode;
+  while (blk && blk.parentNode !== feld && blk !== feld) blk = blk.parentNode;
+  if (blk && blk.nodeName === 'UL' || blk && blk.nodeName === 'OL') { const li = (c.node.nodeType === 1 ? c.node : c.node.parentNode).closest('li'); if (li) blk = li; }
+  const br = (blk && blk !== feld && blk.getBoundingClientRect) ? blk.getBoundingClientRect() : null;
+  const fr = feld.getBoundingClientRect();
+  let unten = br && br.height ? br.bottom : null;
+  if (unten == null) { const rr = document.createRange(); rr.setStart(c.node, c.off); rr.collapse(true); const q = rr.getBoundingClientRect(); unten = q.height ? q.bottom : fr.bottom; }
+  z.linie.hidden = false; z.linie.style.cssText = `left:${fr.left}px;width:${fr.width}px;top:${unten + 3}px`;
+  z.ziel = { art: 'text', seg: +feld.dataset.seg, pos: mdStelle(feld, c.node, c.off) };
+  // Auch hier wählt die Hilfslinie die Lage: oben/unten = Stelle, links/Mitte/rechts = Lage
+  const h = z.hilfen.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+  if (Math.abs(h.x - x) < 60) { h.el.classList.add('an'); z.ziel.lage = h.v; }
+}
+function ziehenEnde(anwenden) {
+  const z = ZIEH.st; ZIEH.st = null; if (!z) return;
+  z.gh.remove(); z.linie.remove(); z.hilfen.forEach(h => h.el.remove()); z.fig.classList.remove('zieht');
+  document.querySelectorAll('.kante-l, .kante-r').forEach(f => f.classList.remove('kante-l', 'kante-r'));
+  ZIEH.klickWeg = true; setTimeout(() => { ZIEH.klickWeg = false; }, 400);
+  const e = S.edit; if (!anwenden || !z.ziel || !e) return;
+  const b = e.bilder[z.i];
+  if (z.ziel.art === 'lage') {
+    merken(); const st = bildStelle(b, e.text.length);
+    e.bilder = e.bilder.map(x => bildStelle(x, e.text.length) === st ? Object.assign({}, x, { l: z.ziel.v }) : x);
+  } else if (z.ziel.art === 'bild') {
+    // An ein anderes Bild heran: gleiche Grösse, gleiche Reihe, an dieser Kante
+    const t = e.bilder[z.ziel.j]; const g = gruppeVonBild(e, z.ziel.j);
+    const neu = Object.assign({}, b, { p: t.p, g: bildG(e.bilder, g, z.ziel.j) });
+    const la = reiheLage(e.bilder, g); if (la) neu.l = la;
+    merken();
+    const rest = e.bilder.filter((x, k) => k !== z.i); let k = rest.indexOf(t) + (z.ziel.seite === 'r' ? 1 : 0);
+    if (!t.g) { const tg = Object.assign({}, t, { g: neu.g }); rest[rest.indexOf(t)] = tg; }
+    rest.splice(k, 0, neu); e.bilder = rest;
+  } else {
+    // Zwischen Absätze: ans Ende der Zeile, auf die gezeigt wurde
+    const { segs, starts } = abschnitte(e.text, medien(e.bilder, e.audio));
+    const s = segs[z.ziel.seg]; if (s == null) return;
+    let q = s.indexOf('\n', Math.min(z.ziel.pos, s.length)); if (q < 0) q = s.length;
+    merken();
+    const neu = Object.assign({}, b, { p: starts[z.ziel.seg] + q }); if (z.ziel.lage) neu.l = z.ziel.lage;
+    e.bilder = e.bilder.filter((x, k) => k !== z.i).concat([neu]);
+  }
+  e.cur = null; render();
+}
+document.addEventListener('touchmove', ev => { if (ZIEH.st) { ev.preventDefault(); const t = ev.touches[0]; ziehenBewegen(t.clientX, t.clientY); } }, { passive: false });
+document.addEventListener('touchend', () => { if (ZIEH.st) ziehenEnde(true); });
+document.addEventListener('touchcancel', () => { if (ZIEH.st) ziehenEnde(false); });
+document.addEventListener('click', ev => { if (ZIEH.klickWeg && ev.target.closest && ev.target.closest('.edfig')) { ZIEH.klickWeg = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
+document.addEventListener('gesturestart', ev => { if (ev.target.closest && ev.target.closest('.edfig')) ev.preventDefault(); });
+
+// Bildgrösse g: 3 = ein Drittel, 2 = die Hälfte, 1 = ganze Breite. Lage l der Reihe: l, m, r.
+// Ohne Wahl: ein Bild allein ganz breit, zwei je die Hälfte, mehr je ein Drittel.
+function bildG(bilder, g, j) { return bilder[j].g || (g.length === 1 ? 1 : g.length === 2 ? 2 : 3); }
+function reiheLage(bilder, g) { return (g.map(j => bilder[j].l).find(Boolean)) || 'm'; }
+
+// Tonaufnahmen haben wie Bilder eine Stelle im Text (p). Für die Abschnitte zählen beide zusammen: zuerst die Bilder, dann der Ton.
+const medien = (bilder, audio) => (bilder || []).concat(audio || []);
 function flussHtml(n, druck) {
-  const bilder = n.bilder || [];
-  const { segs, gruppen } = abschnitte(n.text, bilder);
+  const bilder = n.bilder || [], nb = bilder.length, audio = n.audio || [];
+  const { segs, gruppen } = abschnitte(n.text, medien(bilder, audio));
   let h = '';
   segs.forEach((s, i) => {
-    const t = absaetze(s);
+    const t = mdHtml(s);
     if (t) h += `<div class="${druck ? 'd-txt' : 'txt'}">${t}</div>`;
-    const g = gruppen[i]; if (!g || !g.length) return;
-    if (druck) h += `<div class="d-imgs">${g.map(j => `<figure><img src="${esc(bildUrl(bilder[j], true))}" alt="">${bilder[j].u ? `<figcaption>${esc(bilder[j].u)}</figcaption>` : ''}</figure>`).join('')}</div>`;
-    else h += `<div class="imgs${g.length === 1 ? ' eins' : ''}">${g.map(j => `<figure><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], g.length === 1))}" alt=""></button>${bilder[j].u ? `<figcaption>${esc(bilder[j].u)}</figcaption>` : ''}</figure>`).join('')}</div>`;
+    const g0 = gruppen[i]; if (!g0 || !g0.length) return;
+    const toene = g0.filter(j => j >= nb).map(j => j - nb);
+    if (toene.length && !druck) h += audioHtml(audio, false, toene);
+    const g = g0.filter(j => j < nb); if (!g.length) return;
+    // Bilder mit Abschrift stehen als Paar: Foto und Text. Auf dem Handy untereinander, im Druck nebeneinander.
+    const cap = j => bilder[j].u ? `<figcaption>${esc(bilder[j].u)}</figcaption>` : '';
+    const ab = j => `<div class="${druck ? 'd-ab' : 'ab'}"><span class="k">Abschrift</span>${absaetze(bilder[j].x)}</div>`;
+    const ohne = g.filter(j => !(bilder[j].x || '').trim()), mit = g.filter(j => (bilder[j].x || '').trim());
+    if (druck) {
+      if (ohne.length) h += `<div class="d-imgs reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => `<figure class="g${bildG(bilder, ohne, j)}"><img src="${esc(bildUrl(bilder[j], true))}" alt="">${cap(j)}</figure>`).join('')}</div>`;
+      mit.forEach(j => { h += `<div class="d-paar"><figure><img src="${esc(bildUrl(bilder[j], true))}" alt="">${cap(j)}</figure>${ab(j)}</div>`; });
+    } else {
+      if (ohne.length) h += `<div class="reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => { const gg = bildG(bilder, ohne, j); return `<figure class="g${gg}"><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], gg < 3))}" alt=""></button>${cap(j)}</figure>`; }).join('')}</div>`;
+      mit.forEach(j => { h += `<div class="paar"><div class="imgs eins"><figure><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], true))}" alt=""></button>${cap(j)}</figure></div>${ab(j)}</div>`; });
+    }
   });
   return h;
 }
@@ -687,7 +1120,6 @@ function viewNotiz(n) {
     <div class="nmeta">${esc(fmtTag(n.created))}</div>
     ${rv ? `<div class="sugline">Rubrik «${esc(rv)}»?<button data-act="rubok" data-v="${esc(rv)}">Übernehmen</button><button data-act="rubno">Nein</button></div>` : ''}
     ${flussHtml(n, false)}
-    ${audioHtml(n.audio || [], false)}
     <div class="k mt">Schlagwörter</div>
     <div class="chips">
       ${(n.tags || []).map(t => `<span class="ch on">${esc(t)}<button class="cx" data-act="tagrm" data-v="${esc(t)}" aria-label="Entfernen" style="display:inline-flex;padding-left:4px">${ic('x', 'sm')}</button></span>`).join('')}
@@ -709,15 +1141,20 @@ function viewEdit(id) {
   }
   const e = S.edit;
   if (e.bilder.some(b => b.p == null)) e.bilder = e.bilder.map(b => b.p == null ? Object.assign({}, b, { p: e.text.length }) : b);
-  const { segs, gruppen } = abschnitte(e.text, e.bilder);
+  if (e.audio.some(a => a.p == null)) e.audio = e.audio.map(a => a.p == null ? Object.assign({}, a, { p: e.text.length }) : a);
+  const nb = e.bilder.length;
+  const { segs, gruppen } = abschnitte(e.text, medien(e.bilder, e.audio));
   e.gruppen = gruppen;
   const mehrere = e.bilder.length > 1;
-  const edBild = (b, i) => `<figure class="edfig"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten"><img src="${esc(b.url || bildUrl(b, false))}" alt=""></button>
+  const edBild = (b, i, g) => `<figure class="edfig g${bildG(e.bilder, g, i)}" data-i="${i}"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten"><img src="${esc(b.url || bildUrl(b, bildG(e.bilder, g, i) < 3))}" alt="" draggable="false"></button>
     <button class="x" data-act="eimgrm" data-i="${i}" aria-label="Foto entfernen">${ic('x')}</button>
     <input class="cap" data-i="${i}" placeholder="Bildunterschrift" value="${esc(b.u || '')}" autocomplete="off" enterkeyhint="done">
+    ${b.x != null ? `<label class="abl"><span class="k">Abschrift</span><textarea class="bxe" data-i="${i}" placeholder="Leer lassen, um sie zu entfernen">${esc(b.x)}</textarea></label>` : ''}
     ${mehrere ? `<button class="tbb${b.tb ? ' on' : ''}" data-act="etitel" data-i="${i}">${b.tb ? 'Titelbild' : 'Als Titelbild'}</button>` : ''}</figure>`;
-  const fluss = segs.map((s, i) => `<textarea class="ed-x${i < segs.length - 1 ? ' zw' : ''}" data-seg="${i}"${i === 0 ? ' id="ex"' : ''} placeholder="${i === 0 ? 'Text' : 'Weiter schreiben …'}">${esc(s)}</textarea>`
-    + (gruppen[i] ? `<div class="edimgs${gruppen[i].length === 1 ? ' eins' : ''}">${gruppen[i].map(j => edBild(e.bilder[j], j)).join('')}</div>` : '')).join('');
+  const fluss = segs.map((s, i) => `<div class="ed-x${i < segs.length - 1 ? ' zw' : ''}${s ? '' : ' leer'}" contenteditable="true" role="textbox" aria-multiline="true" data-seg="${i}"${i === 0 ? ' id="ex"' : ''} data-ph="${i === 0 ? 'Text' : 'Weiter schreiben …'}">${s ? mdEditHtml(s) : ''}</div>`
+    + (gruppen[i] ? audioHtml(e.audio, true, gruppen[i].filter(j => j >= nb).map(j => j - nb)) : '')
+    + (gruppen[i] && gruppen[i].some(j => j < nb) ? (g => { const la = reiheLage(e.bilder, g);
+      return `<div class="edimgs reihe l-${la}">${g.map(j => edBild(e.bilder[j], j, g)).join('')}</div>`; })(gruppen[i].filter(j => j < nb)) : '')).join('');
   const rubChips = [`<button class="ch ${!e.rubrik ? 'on' : ''}" data-act="erub" data-v="">Keine</button>`]
     .concat(S.rubriken.map(r => `<button class="ch ${e.rubrik === r ? 'on' : ''}" data-act="erub" data-v="${esc(r)}">${esc(r)}</button>`))
     .concat(S.newRub ? [`<span class="ch"><input id="rubinp" placeholder="Neue Rubrik" enterkeyhint="done"></span>`] : [`<button class="ch add" data-act="erubneu">+ Neue Rubrik</button>`]);
@@ -727,6 +1164,7 @@ function viewEdit(id) {
       <button class="txtbtn b" data-act="save">Fertig</button></div></header>
     <input class="ed-t" id="et" placeholder="Titel, z.B. Film. Szene am Bahnhof" value="${esc(e.title)}" autocomplete="off">
     ${fluss}
+    ${fmtLeisteHtml()}
     ${ocrHtml()}
     <div class="tools">
       <button class="btn sm" data-act="rec" data-v="diktat">${ic('mic')}Sprechen</button>
@@ -734,11 +1172,10 @@ function viewEdit(id) {
       <label class="btn sm">${ic('pics')}Upload<input type="file" accept="image/*" multiple class="efile"></label>
       ${e.bilder.length ? `<button class="btn sm" data-act="ocrall">${ic('txt')}Text erkennen</button>` : ''}
     </div>
-    <p class="small" style="margin-top:8px">Fotos kommen an die Stelle, wo du zuletzt geschrieben hast.${e.bilder.length ? ' Foto antippen zum Zuschneiden oder Drehen.' : ''}</p>
-    ${e.audio.length ? `<div class="k mt">Tonaufnahmen</div>${audioHtml(e.audio, true)}` : ''}
+    <p class="small" style="margin-top:8px">Fotos kommen an die Stelle, wo du zuletzt geschrieben hast.${e.bilder.length ? ' Foto antippen zum Zuschneiden oder Drehen. Mit zwei Fingern grösser oder kleiner ziehen. Lange halten und verschieben: an die Hilfslinie links, Mitte oder rechts, zwischen Absätze oder an ein anderes Bild.' : ''}</p>
     <div class="k mt">Rubrik</div>
     <div class="chips">${rubChips.join('')}</div>
-    <p class="small" style="margin-top:10px">Beginnt der Titel mit einer Rubrik und einem Punkt, z.B. «Film. Erstes Bild», ordnet die App die Notiz selbst ein.</p>
+    <p class="small" style="margin-top:10px">Die Rubrik sagt, was für eine Art Notiz es ist. Worum es geht, sagen die Schlagwörter. Beginnt der Titel mit einer Rubrik und einem Punkt, z.B. «Film. Erstes Bild», ordnet die App die Notiz selbst ein.</p>
     ${id ? `<div class="mt"><button class="btn sm" data-act="del">${S.delConfirm ? 'Wirklich löschen?' : 'Notiz löschen'}</button></div>` : ''}
   </div>`;
 }
@@ -758,22 +1195,33 @@ function editBinden() {
     if (neu !== S.edit.rubrik) { S.edit.rubrik = neu; document.querySelectorAll('[data-act="erub"]').forEach(b => b.classList.toggle('on', (b.dataset.v || null) === neu)); }
   };
   t.addEventListener('input', auto);
-  t.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); x.focus(); x.setSelectionRange(0, 0); } });
+  t.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); x.focus(); const r = document.createRange(); r.setStart(x, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } });
   // Mehrere Textfelder, dazwischen die Bilder. Beim Tippen wird daraus wieder ein Text mit den Stellen der Bilder.
-  const hoehe = f => { f.style.height = 'auto'; f.style.height = Math.max(f.classList.contains('zw') ? 52 : 160, f.scrollHeight) + 'px'; };
-  const stelle = f => { S.edit.cur = { seg: +f.dataset.seg, pos: f.selectionStart }; };
+  // Stelle der Schreibmarke, gezählt im gespeicherten Text (für neue Fotos)
+  const stelle = f => {
+    const sel = getSelection(); if (!sel.rangeCount || !f.contains(sel.anchorNode)) return;
+    S.edit.cur = { seg: +f.dataset.seg, pos: mdStelle(f, sel.anchorNode, sel.anchorOffset) };
+  };
+  bildGesten();
   felder.forEach(f => {
     f.addEventListener('input', () => {
       tippen();
-      const r = zusammensetzen(felder.map(y => y.value), S.edit.gruppen, S.edit.bilder);
-      S.edit.text = r.text; S.edit.bilder = r.bilder; hoehe(f); stelle(f);
+      const nb = S.edit.bilder.length;
+      const werte = felder.map(y => mdAusFeld(y));
+      f.classList.toggle('leer', !werte[felder.indexOf(f)].trim() && !f.querySelector('li'));
+      const r = zusammensetzen(werte, S.edit.gruppen, medien(S.edit.bilder, S.edit.audio));
+      S.edit.text = r.text; S.edit.bilder = r.bilder.slice(0, nb); S.edit.audio = r.bilder.slice(nb); stelle(f);
     });
     ['keyup', 'click', 'focus'].forEach(a => f.addEventListener(a, () => stelle(f)));
-    hoehe(f);
   });
+  fmtBinden(felder, f => f.dispatchEvent(new Event('input')));
   document.querySelectorAll('.cap').forEach(c => {
     c.addEventListener('input', () => { tippen(); const i = +c.dataset.i; S.edit.bilder[i] = Object.assign({}, S.edit.bilder[i], { u: c.value }); });
     c.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); c.blur(); } });
+  });
+  document.querySelectorAll('.bxe').forEach(c => {
+    const hb = () => { c.style.height = 'auto'; c.style.height = Math.max(44, c.scrollHeight) + 'px'; }; hb();
+    c.addEventListener('input', () => { tippen(); hb(); const i = +c.dataset.i; S.edit.bilder[i] = Object.assign({}, S.edit.bilder[i], { x: c.value }); });
   });
   document.querySelectorAll('.efile').forEach(f => f.addEventListener('change', async () => {
     const neu = await fotosLesen(f.files); f.value = ''; if (neu.length) { merken(); bilderEinfuegen(neu); } render(); if (neu.length) textErkennen(neu);
@@ -784,7 +1232,7 @@ function editBinden() {
 function bilderEinfuegen(neu) {
   const e = S.edit; let p = e.text.length;
   if (e.cur) {
-    const { segs, starts } = abschnitte(e.text, e.bilder); const s = segs[e.cur.seg];
+    const { segs, starts } = abschnitte(e.text, medien(e.bilder, e.audio)); const s = segs[e.cur.seg];
     if (s != null) { let q = s.indexOf('\n', Math.min(e.cur.pos || 0, s.length)); if (q < 0) q = s.length; p = starts[e.cur.seg] + q; }
   }
   neu.forEach(b => { b.p = p; });
@@ -799,12 +1247,22 @@ async function editSpeichern() {
   for (const b0 of e.bilder) {
     const b = b0.p == null || b0.p > text.length ? Object.assign({}, b0, { p: bildStelle(b0, text.length) }) : b0;
     if (b.u != null && !b.u.trim()) delete b.u;
+    if (b.x != null && !b.x.trim()) delete b.x;
     if (!b.neu) { bilder.push(b); continue; }
-    const bid = uid(), tid = uid();
-    await DB.put('blobs', [{ id: bid, blob: b.full }, { id: tid, blob: b.th }]);
-    S.urls.set(bid, URL.createObjectURL(b.full)); S.urls.set(tid, b.url);
+    // Gibt es dasselbe Foto (unbearbeitet) schon in einer Notiz? Dann denselben Speicher benutzen.
+    let schon = null;
+    if (b.h && !b.e) for (const n of S.notes) { schon = (n.bilder || []).find(x => x.h === b.h && !x.e && x.b); if (schon) break; }
+    let bid, tid;
+    if (schon) { bid = schon.b; tid = schon.t; }
+    else {
+      bid = uid(); tid = uid();
+      await DB.put('blobs', [{ id: bid, blob: b.full }, { id: tid, blob: b.th }]);
+      S.urls.set(bid, URL.createObjectURL(b.full)); S.urls.set(tid, b.url);
+    }
     const ref = { b: bid, t: tid, p: b.p };
+    if (b.h) ref.h = b.h;
     if (b.u) ref.u = b.u.trim();
+    if (b.x) ref.x = b.x.trim();
     if (b.tb) ref.tb = true;
     if (b.e) {
       ref.e = b.e;
@@ -814,15 +1272,17 @@ async function editSpeichern() {
     bilder.push(ref);
   }
   const audio = [];
-  for (const a of e.audio) {
+  for (const a0 of e.audio) {
+    const a = a0.p == null || a0.p > text.length ? Object.assign({}, a0, { p: bildStelle(a0, text.length) }) : a0;
     if (!a.neu) { audio.push(a); continue; }
     const aid = uid(); await DB.put('blobs', { id: aid, blob: a.blob });
-    S.urls.set(aid, a.url); audio.push({ a: aid, d: a.d, typ: a.blob.type });
+    S.urls.set(aid, a.url); audio.push({ a: aid, d: a.d, typ: a.blob.type, p: a.p });
   }
+  const tonIds = new Set(audio.map(a => a.a));
   if (alt) {
     const behalten = new Set(bilder.flatMap(b => [b.b, b.t, b.o && b.o.b]));
-    const weg = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).filter(id => id && !behalten.has(id))
-      .concat((alt.audio || []).filter(a => !audio.includes(a)).map(a => a.a));
+    const weg = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).filter(id => id && !behalten.has(id) && !blobAnderswo(id, alt.id))
+      .concat((alt.audio || []).filter(a => !tonIds.has(a.a)).map(a => a.a));
     if (weg.length) await DB.del('blobs', weg);
   }
   const n = Object.assign(alt || { id, created: Date.now(), tags: [], abgelehnt: [] },
@@ -862,12 +1322,23 @@ async function loeschenRueckgaengig() {
 }
 
 // ---------- Fotos einlesen ----------
+// Fingerabdruck eines Fotos: Dasselbe Foto in einer zweiten Notiz wird nicht kopiert, sondern mitbenutzt.
+async function fingerabdruck(file) {
+  try { const h = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return [...new Uint8Array(h).slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) { return null; }
+}
+// Wird ein Bild-Speicher noch von einer anderen Notiz gebraucht? Dann nicht löschen.
+function blobAnderswo(id, ausser) {
+  for (const n of S.notes) { if (n.id === ausser) continue; for (const b of n.bilder || []) if (b.b === id || b.t === id || (b.o && b.o.b === id)) return true; }
+  return false;
+}
 async function fotosLesen(files) {
   const out = [];
   for (const file of files) {
     try {
+      const h = await fingerabdruck(file);
       const full = await verkleinern(file, 1600, .84), th = await verkleinern(file, 360, .8);
-      out.push({ neu: true, full, th, url: URL.createObjectURL(th), datei: file });
+      out.push({ neu: true, full, th, url: URL.createObjectURL(th), datei: file, h });
     } catch (err) { /* Bild nicht lesbar */ }
   }
   return out;
@@ -976,10 +1447,12 @@ function ocrUebernehmen(k) {
   const o = S.edit.ocr; const nimm = k === 'alle' ? o.liste.slice() : o.liste.filter(r => r.k === k);
   if (!nimm.length) return;
   merken();
-  // Der erkannte Text kommt direkt hinter sein Bild, so bleiben Foto und Abschrift beisammen.
+  // Der erkannte Text gehört zu seinem Bild (Abschrift). So bleiben Foto und Text beisammen, auch wenn das Bild wandert.
   for (const r of nimm.slice().reverse()) {
     const j = S.edit.bilder.findIndex(b => bkey(b) === bkey(r.bild));
-    textEinfuegen(S.edit, j >= 0 ? bildStelle(S.edit.bilder[j], S.edit.text.length) : S.edit.text.length, r.text);
+    if (j < 0) { textEinfuegen(S.edit, S.edit.text.length, r.text); continue; }
+    const b = S.edit.bilder[j], alt = (b.x || '').trim();
+    S.edit.bilder[j] = Object.assign({}, b, { x: alt ? alt + '\n\n' + r.text : r.text });
   }
   o.liste = o.liste.filter(r => !nimm.includes(r)); o.leer = 0;
   render();
@@ -1171,7 +1644,10 @@ const ANLEITUNG = () => [
     <p class="p anl">${I('mic')} In der Mitte sprechen: Die App nimmt auf und schreibt mit. ${I('cam')} «Foto» fotografiert direkt, ${I('pics')} «Upload» nimmt Bilder aus deinen Fotos. ${I('plus')} oben links ist zum Schreiben.</p>
     <p class="p anl">Sagst du am Schluss «Der Titel ist …», wird das der Titel.</p>
     ${bsp(`<span class="hint">«… und dann Regen. Der Titel ist Film Fluss»</span><span class="pfeil">${I('arrowD')}</span><span class="gross">FILM. FLUSS</span>`)}`],
-  ['Rubriken', `<p class="p anl">Beginnt der Titel mit einer Rubrik und einem Punkt, ordnet die App die Notiz selbst ein:</p>
+  ['Text gestalten', `<p class="p anl">Beim Schreiben erscheint über der Tastatur eine Leiste: <b>F</b> fett, <i>K</i> kursiv, <u>U</u> unterstrichen, AA macht das Markierte zu Grossbuchstaben, • und 1. machen eine Liste, ⇥ und ⇤ rücken ein oder aus. Der farbige Punkt hinterlegt Markiertes mit einer Farbe. Zuerst das Wort markieren, dann den Knopf antippen.</p>
+    <p class="p anl">Ton: Bei einer Sprachnotiz steht zuerst der Text, dann die Aufnahme. Mit dem x daneben löschst du sie.</p>`],
+  ['Rubriken und Schlagwörter', `<p class="p anl">Die <span class="gross">Rubrik</span> sagt, was für eine Art Notiz es ist: Film, Tagebuch, Atelier. Jede Notiz hat höchstens eine. <span class="gross">Schlagwörter</span> sagen, worum es geht: Bahnhof, Hände, Licht. Eine Notiz kann viele haben, und über sie findet die App verwandte Notizen.</p>
+    <p class="p anl">Beginnt der Titel mit einer Rubrik und einem Punkt, ordnet die App die Notiz selbst ein:</p>
     ${bsp(`<span class="gross">FILM. SZENE AM BAHNHOF</span><span class="pfeil">${I('arrowD')}</span><span class="chips"><span class="ch on">Film</span></span>`)}
     <p class="p anl">Du kannst die Rubrik auch beim Bearbeiten unten wählen. Eine neue Rubrik machst du dort mit <span class="ch add">+ Neue Rubrik</span> oder in den Einstellungen unter «Rubriken verwalten». Dort kannst du mit ${I('pencil')} umbenennen und zusammenlegen und mit ${I('x')} entfernen.</p>`],
   ['Vorschläge der App', `<p class="p anl">Alles in Salbeigrün ist ein Vorschlag der App: Schlagwörter, eine Rubrik oder erkannter Text.</p>
@@ -1179,10 +1655,13 @@ const ANLEITUNG = () => [
     <p class="p anl">${I('ok')} übernimmt den Vorschlag, ${I('x')} lehnt ihn ab. Abgelehnte Schlagwörter schlägt die App bei dieser Notiz nicht mehr vor.</p>
     <p class="p anl">Unter «Passt dazu» zeigt die App Notizen mit gemeinsamen Schlagwörtern oder Wörtern.</p>`],
   ['Fotos und Text erkennen', `<p class="p anl">Beim Bearbeiten tippst du ein Foto an, um es ${I('crop')} zuzuschneiden, ${I('rot')} zu drehen oder schwarze Ränder zu entfernen. Das Original bleibt erhalten.</p>
-    <p class="p anl">${I('txt')} «Text erkennen» liest Text auf Fotos, z.B. Begleittexte in Ausstellungen. Das passiert nur auf diesem Gerät.</p>`],
+    <p class="p anl">Grösse: ein Foto mit zwei Fingern auseinander- oder zusammenziehen. Es gibt drei Grössen: ein Drittel, die Hälfte oder die ganze Breite. Für die Lage hältst du ein Foto lange und ziehst es in seiner Reihe an die linke, mittlere oder rechte Hilfslinie.</p>
+    <p class="p anl">Verschieben: ein Foto lange halten und zwischen zwei Absätze ziehen. Hältst du es an ein anderes Foto, leuchtet dessen Kante auf. Lässt du los, reiht es sich dort an und bekommt dieselbe Grösse.</p>
+    <p class="p anl">${I('txt')} «Text erkennen» liest Text auf Fotos, z.B. Begleittexte in Ausstellungen. Das passiert nur auf diesem Gerät. Übernimmst du den Text, bleibt er als «Abschrift» bei seinem Bild: in der Notiz unter dem Foto, im Druck daneben. Auch die Suche findet ihn.</p>`],
   ['Finden', `<p class="p anl">${I('search')} sucht in Titel, Text und Schlagwörtern. Im ${I('filter')} Filter wählst du Rubriken, Schlagwörter, «Mit Fotos», «Mit Ton» oder Jahre, und dort stellst du auch die Reihenfolge ein. Aktive Filter stehen als Blasen oben:</p>
     ${bsp(`<span class="chips"><span class="bub">Film ${ic('x', 'xs')}</span><span class="bub">Regen ${ic('x', 'xs')}</span></span>`)}
-    <p class="p anl">Ein Tippen auf eine Blase entfernt den Filter. Hältst du ${I('filter')} lange gedrückt, sind alle Filter auf einmal weg. Die Reihenfolge bleibt. Mit ${I('list')} und ${I('grid')} wechselst du zwischen Liste und Bildern.</p>`],
+    <p class="p anl">Eine Auswahl, die du öfter brauchst, speicherst du im Filter mit «+ Als Sammlung speichern» unter einem Namen. Sie füllt sich mit neuen Notizen von selbst. «Noch offen» im Filter zeigt Notizen, die du noch einordnen könntest: ohne Rubrik oder noch ohne Schlagwort. Ein Tippen auf eine Blase entfernt den Filter. Hältst du ${I('filter')} lange gedrückt, sind alle Filter auf einmal weg. Die Reihenfolge bleibt. Mit ${I('list')} und ${I('grid')} wechselst du zwischen Liste und Bildern.</p>`],
+  ['Wischen', `<p class="p anl">In einer Notiz: nach links wischen öffnet «Bearbeiten». Hochwischen und den Finger kurz liegen lassen zeigt verwandte Notizen. Nach rechts wischen geht überall zurück, ausser beim Schreiben.</p>`],
   ['Rückgängig', `<p class="p anl">Beim Bearbeiten und in einer Notiz gibt es oben ${I('undo')}. Nach dem Löschen erscheint unten kurz «Rückgängig».</p>`],
   ['Drucken', `<p class="p anl">In einer Notiz oben ${I('print')}. Du wählst A4 oder A5, Schrift- und Bildgrösse. Ist im Filter genau eine Rubrik gewählt, kannst du die ganze Rubrik drucken. Im Druckfenster kannst du statt auf Papier auch «Als PDF sichern».</p>`],
   ['Aus Apple Notizen importieren', `<p class="p anl">Eine Notiz:</p>
@@ -1328,7 +1807,7 @@ function taktil() {
     ausgeloest = false; clearTimeout(uhr);
     uhr = setTimeout(() => {
       ausgeloest = true; taktil();
-      S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.limit = 80; S.homeScroll = 0; render();
+      S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false }; S.limit = 80; S.homeScroll = 0; render();
     }, 550);
   };
   const halt = () => { clearTimeout(uhr); uhr = null; };
@@ -1339,16 +1818,55 @@ function taktil() {
   document.addEventListener('click', ev => { if (ausgeloest && ev.target.closest && ev.target.closest('.fbtn')) { ev.stopImmediatePropagation(); ev.preventDefault(); ausgeloest = false; } }, true);
   document.addEventListener('contextmenu', ev => { if (ev.target.closest && ev.target.closest('.fbtn')) ev.preventDefault(); });
 })();
+// In einer Notiz hochwischen und halten = verwandte Notizen zeigen
+(() => {
+  let y0 = null, ly = 0, lx = 0, uhr = null;
+  const stopp = () => { clearTimeout(uhr); uhr = null; };
+  document.addEventListener('touchstart', ev => {
+    const p = teile(); y0 = null; stopp();
+    if (p[0] !== 'n' || !p[1] || ev.touches.length !== 1 || S.sheet || S.lb) return;
+    y0 = ly = ev.touches[0].clientY; lx = ev.touches[0].clientX;
+  }, { passive: true });
+  document.addEventListener('touchmove', ev => {
+    if (y0 == null) return; const t = ev.touches[0];
+    const ruhig = Math.abs(t.clientY - ly) < 6 && Math.abs(t.clientX - lx) < 6; ly = t.clientY; lx = t.clientX;
+    if (ruhig && uhr) return;
+    stopp();
+    if (y0 - t.clientY > 40) uhr = setTimeout(() => {
+      const p = teile(); if (p[0] !== 'n' || !p[1] || y0 == null) return;
+      y0 = null; taktil(); S.sheet = { verwandt: p[1] }; render();
+    }, 450);
+  }, { passive: true });
+  ['touchend', 'touchcancel'].forEach(e => document.addEventListener(e, () => { y0 = null; stopp(); }, { passive: true }));
+})();
+// Wischen: in einer Notiz nach links = Bearbeiten öffnen; auf allen Unterseiten (ausser beim Schreiben) nach rechts = zurück
+(() => {
+  let x0 = null, y0 = 0, t0 = 0;
+  document.addEventListener('touchstart', ev => {
+    const p = teile(); x0 = null;
+    if (!p.length || p[0] === 'e' || p[0] === 'neu' || ev.touches.length !== 1 || S.sheet || S.lb || S.rec || S.foto) return;
+    if (ev.target.closest && ev.target.closest('input, textarea, [contenteditable], .chips, .seg, .zeit, .zeitwrap, .fmtbar')) return;
+    x0 = ev.touches[0].clientX; y0 = ev.touches[0].clientY; t0 = Date.now();
+  }, { passive: true });
+  document.addEventListener('touchend', ev => {
+    if (x0 == null) return; const t = ev.changedTouches[0]; const dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.5 || Date.now() - t0 > 800 || String(getSelection())) return;
+    const p = teile();
+    if (dx < 0 && p[0] === 'n' && p[1]) geh('#/e/' + encodeURIComponent(p[1]));
+    else if (dx > 0) zurueck();
+  }, { passive: true });
+})();
 
 // ---------- Tonaufnahmen ----------
 const zeit = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function audioUrl(a) { return a.url || S.urls.get(a.a) || ''; }
-function audioHtml(liste, bearbeiten) {
-  if (!liste.length) return '';
-  return `<div class="auds">${liste.map((a, i) => `<div class="aud">
+function audioHtml(liste, bearbeiten, nur) {
+  const idx = nur || liste.map((a, i) => i);
+  if (!idx.length) return '';
+  return `<div class="auds">${idx.map(i => [liste[i], i]).map(([a, i]) => `<div class="aud">
     <button class="pl" data-act="play" data-i="${i}" data-e="${bearbeiten ? 1 : ''}" aria-label="Abspielen">${ic(S.player && S.player.key === (bearbeiten ? 'e' : 'n') + i ? 'pause' : 'play')}</button>
     <span class="atext">Tonaufnahme · ${zeit(a.d || 0)}</span>
-    ${bearbeiten ? `<button class="ib" data-act="audiorm" data-i="${i}" aria-label="Tonaufnahme entfernen">${ic('x', 'sm')}</button>` : ''}
+    <button class="ib" data-act="${bearbeiten ? 'audiorm' : 'tonweg'}" data-i="${i}" aria-label="Tonaufnahme löschen">${ic('x', 'sm')}</button>
   </div>`).join('')}</div>`;
 }
 function abspielen(liste, i, key) {
@@ -1409,14 +1927,16 @@ async function aufnahmeBeenden(behalten) {
   if (!behalten) { render(); return; }
   let text = (r.text + ' ' + r.zwischen).trim();
   const angesagt = titelAusSprache(text);
-  const ton = blob && blob.size ? [{ neu: true, blob, url: URL.createObjectURL(blob), d: (Date.now() - r.start) / 1000 }] : [];
+  const ton = blob && blob.size ? [{ neu: true, blob, url: URL.createObjectURL(blob), d: (Date.now() - r.start) / 1000, p: (angesagt.text || '').length }] : [];
   if (r.modus === 'neu') {
     S.edit = { id: null, title: angesagt.titel, text: angesagt.text, rubrik: angesagt.rubrik, manuell: !!angesagt.rubrik, bilder: [], audio: ton };
     S.homeScroll = window.scrollY; geh('#/neu');
   } else if (S.edit) {
     merken();
     if (angesagt.titel && !S.edit.title.trim()) { S.edit.title = angesagt.titel; text = angesagt.text; if (angesagt.rubrik && !S.edit.rubrik) { S.edit.rubrik = angesagt.rubrik; S.edit.manuell = true; } }
-    S.edit.text = (S.edit.text.replace(/\s+$/, '') + (S.edit.text.trim() && text ? '\n\n' : '') + text);
+    // Der Ton steht direkt nach seinem Text: zuerst die Abschrift, dann die Quelle.
+    const vorher = S.edit.text.replace(/\s+$/, '');
+    S.edit.text = vorher + (vorher && text ? '\n\n' : '') + text; ton.forEach(a => { a.p = S.edit.text.length; });
     S.edit.audio.push(...ton); render();
   }
 }
@@ -1558,7 +2078,7 @@ async function fotoSpeichernInnen() {
   const full = await new Promise(r => out.toBlob(r, 'image/jpeg', .86));
   const th = await verkleinern(full, 360, .8);
   const neu = { neu: true, full, th, url: URL.createObjectURL(th), e: { rot: f.rot, crop: f.crop }, p: b.p };
-  if (b.u) neu.u = b.u; if (b.tb) neu.tb = true;
+  if (b.u) neu.u = b.u; if (b.x) neu.x = b.x; if (b.tb) neu.tb = true;
   if (b.orig) neu.orig = b.orig;
   else if (b.o) neu.o = b.o;
   else if (b.neu) neu.orig = b.full;
@@ -1623,6 +2143,15 @@ async function drucken() {
 
 // ---------- Blatt (Menü) und Bildansicht ----------
 function sheetHtml() {
+  if (S.sheet && S.sheet.verwandt) {
+    const n = S.byId.get(S.sheet.verwandt); const verw = n ? verwandte(n) : [];
+    return `<div class="sheet-wrap" data-act="sheetclose"><div class="sheet verw" data-stop="1">
+      <header class="top" style="margin:0 -16px"><span class="ttl" style="padding-left:8px">Passt dazu</span><button class="ib" data-act="sheetclose" aria-label="Schliessen">${ic('x')}</button></header>
+      ${verw.length ? verw.map(v => `<button class="rrow" data-act="go" data-h="#/n/${encodeURIComponent(v.o.id)}">${thumb(v.o)}
+        <span class="rt"><b>${esc(anzeigeTitel(v.o))}</b><span class="why">gemeinsam: ${esc(v.gemeinsam.join(', '))}</span></span></button>`).join('')
+        : '<p class="small">Noch keine verwandten Notizen. Verwandt sind Notizen mit gemeinsamen Schlagwörtern.</p>'}
+    </div></div>`;
+  }
   if (S.sheet !== 'menu') return '';
   const test = S.notes.filter(n => n.test).length;
   return `<div class="sheet-wrap" data-act="sheetclose"><div class="sheet" data-stop="1">
@@ -1678,15 +2207,20 @@ document.addEventListener('click', async ev => {
     case 'ansicht': S.look.ansicht = S.look.ansicht === 'bilder' ? 'liste' : 'bilder'; lookSpeichern(); S.limit = 80; render(); break;
     case 'look': S.look[el.dataset.k] = v; lookSpeichern(); S.keinScroll = true; render(); break;
     case 'fwahl': { const g = el.dataset.g; const l = S.filter[g]; S.filter[g] = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break; }
-    case 'fweg': { const b = blasen()[+el.dataset.i]; if (b) { if (b.g === 'zeit') S.filter.zeit = null; else S.filter[b.g] = S.filter[b.g].filter(x => x !== b.v); } S.limit = 80; render(); break; }
-    case 'freset': S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
+    case 'samneu': S.samNeu = true; S.keinScroll = true; render(); { const i = $('#saminp'); if (i) i.focus(); } break;
+    case 'samwahl': { const x = S.sammlungen[+el.dataset.i]; if (x) { S.filter = Object.assign(filterLeer(), filterKopie(x.f)); S.samWeg = null; S.limit = 80; S.homeScroll = 0; } S.keinScroll = true; render(); break; }
+    case 'samweg': { const i = +el.dataset.i; if (S.samWeg !== i) { S.samWeg = i; S.keinScroll = true; render(); break; }
+      S.sammlungen.splice(i, 1); S.samWeg = null; await sammlungenSpeichern(); S.keinScroll = true; render(); break; }
+    case 'foffen': S.filter.offen = !S.filter.offen; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
+    case 'fweg': { const b = blasen()[+el.dataset.i]; if (b) { if (b.g === 'sammlung') S.filter = filterLeer(); else if (b.g === 'zeit') S.filter.zeit = null; else if (b.g === 'offen') S.filter.offen = false; else S.filter[b.g] = S.filter[b.g].filter(x => x !== b.v); } S.limit = 80; render(); break; }
+    case 'freset': S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false }; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
     case 'sortauf': S.sortOffen = !S.sortOffen; S.keinScroll = true; render(); break;
     case 'sort': { const so = S.look.sort; if (so.by === v) so.dir = so.dir === 'desc' ? 'asc' : 'desc'; else { so.by = v; so.dir = v === 'titel' || v === 'rubrik' ? 'asc' : 'desc'; } lookSpeichern(); S.homeScroll = 0; S.keinScroll = true; render(); break; }
     case 'tagsauf': S.tagsOffen = true; S.keinScroll = true; render(); break;
     case 'umb': S.umb = { art: el.dataset.k, alt: v || null }; S.loeschFrage = null; S.keinScroll = true; render(); break;
     case 'verwaltweg': await verwaltenEntfernen(el.dataset.k, v); break;
     case 'importok': await importieren(); break;
-    case 'importzu': S.import = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.look.sort = { by: 'erstellt', dir: 'desc' }; lookSpeichern(); ersetze('#/'); break;
+    case 'importzu': S.import = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false }; S.look.sort = { by: 'erstellt', dir: 'desc' }; lookSpeichern(); ersetze('#/'); break;
     case 'menu': geh('#/einstellungen'); break;
     case 'sheetclose': S.sheet = null; S.resetFrage = false; render(); break;
     case 'testneu': el.querySelector('span span').textContent = 'Wird erzeugt …'; await testErzeugen(); S.keinScroll = true; render(); break;
@@ -1698,11 +2232,13 @@ document.addEventListener('click', async ev => {
       await DB.del('notes', S.notes.map(x => x.id));
       await DB.del('meta', ['startnotizen', 'rubriken']);
       S.rubriken = [...RUBRIKEN_START]; S.urls.clear();
-      setNotes(await startnotizenLaden()); S.sheet = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.q = ''; ersetze('#/'); break;
+      setNotes(await startnotizenLaden()); S.sheet = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null, offen: false }; S.q = ''; ersetze('#/'); break;
     }
     case 'tagok': notizMerken(n); n.tags = (n.tags || []).concat(v); await speichern(n); render(); break;
     case 'tagall': notizMerken(n); n.tags = (n.tags || []).concat(vorschlaege(n)); await speichern(n); render(); break;
     case 'tagno': notizMerken(n); n.abgelehnt = (n.abgelehnt || []).concat(v); await speichern(n); render(); break;
+    case 'tonweg': { notizMerken(n); if (S.player) { S.player.audio.pause(); S.player = null; }
+      n.audio = (n.audio || []).filter((a, i) => i !== +el.dataset.i); await speichern(n); render(); break; }
     case 'tagrm': notizMerken(n); n.tags = (n.tags || []).filter(t => t !== v); await speichern(n); render(); break;
     case 'tagadd': S.tagInput = true; render(); break;
     case 'rubok':
@@ -1719,7 +2255,12 @@ document.addEventListener('click', async ev => {
     case 'nundo': notizRueckgaengig(); break;
     case 'gundo': loeschenRueckgaengig(); break;
     case 'erubneu': S.newRub = true; render(); break;
-    case 'eimgrm': merken(); S.edit.bilder.splice(+el.dataset.i, 1); S.edit.cur = null; render(); break;
+    case 'elage': { merken(); const e = S.edit, st = bildStelle(e.bilder[+el.dataset.j], e.text.length);
+      e.bilder = e.bilder.map(b => bildStelle(b, e.text.length) === st ? Object.assign({}, b, { l: el.dataset.v }) : b); render(); break; }
+    case 'eimgrm': { merken(); const i = +el.dataset.i, b = S.edit.bilder[i]; S.edit.bilder.splice(i, 1); S.edit.cur = null;
+      // Die Abschrift bleibt: sie kommt als normaler Text an die Stelle, wo das Foto war.
+      if (b && (b.x || '').trim()) textEinfuegen(S.edit, bildStelle(b, S.edit.text.length), b.x.trim());
+      render(); break; }
     case 'etitel': { merken(); const i = +el.dataset.i; S.edit.bilder = S.edit.bilder.map((b, j) => j === i ? Object.assign({}, b, { tb: !b.tb }) : b.tb ? Object.assign({}, b, { tb: false }) : b); render(); break; }
     case 'del':
       if (!S.delConfirm) { S.delConfirm = true; render(); break; }
@@ -1727,7 +2268,7 @@ document.addEventListener('click', async ev => {
         const blobIds = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).concat((alt.audio || []).map(a => a.a)).filter(Boolean);
         const blobs = []; for (const bid of blobIds) { const r = await DB.get('blobs', bid); if (r) blobs.push(r); }
         S.geloescht = { note: alt, blobs };
-        const weg = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).concat((alt.audio || []).map(a => a.a)).filter(Boolean);
+        const weg = (alt.bilder || []).flatMap(b => [b.b, b.t, b.o && b.o.b]).concat((alt.audio || []).map(a => a.a)).filter(x => x && !blobAnderswo(x, alt.id));
         await DB.del('notes', id); if (weg.length) await DB.del('blobs', weg);
         S.notes = S.notes.filter(x => x.id !== id); S.byId.delete(id); S.edit = null; S.delConfirm = false; ersetze('#/'); }
       break;
@@ -1769,6 +2310,11 @@ document.addEventListener('keydown', async ev => {
     const t = ev.target.value.trim();
     if (t) { merken(); const name = t[0].toUpperCase() + t.slice(1); if (!S.rubriken.includes(name)) { S.rubriken.push(name); await rubrikenSpeichern(); } S.edit.rubrik = name; S.edit.manuell = true; }
     S.newRub = false; render();
+  }
+  if (ev.target.id === 'saminp') {
+    const t = ev.target.value.trim();
+    if (t) { S.sammlungen = (S.sammlungen || []).filter(x => norm(x.name) !== norm(t)).concat({ name: t, f: filterKopie(S.filter) }); await sammlungenSpeichern(); }
+    S.samNeu = false; S.keinScroll = true; render();
   }
   if (ev.target.id === 'q') ev.target.blur();
 });

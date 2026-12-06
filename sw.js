@@ -1,6 +1,6 @@
 // Offline-Speicher der App. Mit Internet kommt immer die neueste Version, ohne Internet die gespeicherte.
 // Die Version nur erhöhen, wenn Dateien dazukommen oder wegfallen.
-const V = 'notizen-v10';
+const V = 'notizen-v19';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/notizen-180.png', 'icons/notizen-192.png', 'icons/notizen-512.png', 'icons/notizen.svg'];
 

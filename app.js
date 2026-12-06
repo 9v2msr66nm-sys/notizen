@@ -723,7 +723,7 @@ const absaetze = t => (t || '').split(/\n{2,}/).filter(x => x.trim()).map(x => `
 // **fett**, *kursiv*, __unterstrichen__, {{gelb|markiert}}, Zeilen mit «- » (Liste) oder «1. » (Nummern),
 // Tabulator vorne = Einzug. So bleiben Suche, Vorschläge und Sicherung wie bisher.
 // Beim Schreiben sieht man die Formatierung direkt (Feld mit contenteditable).
-const FARBEN = { gelb: '#f3e7a1', rosa: '#f3cdc6', blau: '#c8daf0', lila: '#ddd1ee' };
+const FARBEN = { gelb: '#f3e7a1', rosa: '#f3cdc6', blau: '#c8daf0', lila: '#ddd1ee', salbei: '#cdd9c5' };
 const ZEILE = /^(\t*)(?:([-*•]) |(\d+)[.)] )?/;
 function mdZeile(l) {
   let m = l.match(/^( {2,})(?=(?:[-*•]|\d+[.)]) )/); if (m) l = '\t'.repeat(Math.floor(m[1].length / 2)) + l.slice(m[1].length);
@@ -738,7 +738,8 @@ function mdScan(s, text, mark) {
     if (c === '\\' && i + 1 < s.length && /[\\*_{}]/.test(s[i + 1])) { buf += s[++i]; continue; }
     if (s.startsWith('**', i)) { flush(); m.b ^= 1; i++; continue; }
     if (s.startsWith('__', i)) { flush(); m.u ^= 1; i++; continue; }
-    if (c === '*' && (m.i || /\S/.test(s[i + 1] || ''))) { flush(); m.i ^= 1; continue; }
+    // Ein einzelnes * ist nur Kursiv-Zeichen am Wortrand (nicht in «5*3»)
+    if (c === '*' && (m.i ? /\S/.test(s[i - 1] || '') : (!/[\p{L}\p{N}]/u.test(s[i - 1] || '') && /\S/.test(s[i + 1] || '')))) { flush(); m.i ^= 1; continue; }
     if (s.startsWith('{{', i)) { const j = s.indexOf('|', i); const f = j > 0 ? s.slice(i + 2, j) : ''; if (FARBEN[f]) { flush(); m.f = f; i = j; continue; } }
     if (s.startsWith('}}', i) && m.f) { flush(); m.f = null; i++; continue; }
     buf += c;
@@ -856,7 +857,17 @@ function mdAusFeld(root) {
   return zeilen.join('\n');
 }
 function mdSegs(segs) {
-  const escT = t => t.replace(/([\\*_{}])/g, '\\$1');
+  // Nur dort einen Rückstrich setzen, wo das Zeichen sonst als Formatierung gelesen würde
+  const AN = /[\p{L}\p{N}]/u;
+  const escT = (t, kursiv) => t
+    .replace(/\\(?=[\\*_{}])/g, '\\\\')
+    .replace(/\*/g, (x, i, u) => {
+      const a = u[i - 1] || '', b = u[i + 1] || '';
+      const sicher = !kursiv && a !== '\\' && ((AN.test(a) && AN.test(b)) || (/\s/.test(a) && /\s/.test(b)));
+      return sicher ? '*' : '\\*';
+    })
+    .replace(/_(?=_)|(?<=_)_/g, '\\_')
+    .replace(/\{(?=\{)/g, '\\{').replace(/\}(?=\})/g, '\\}');
   const auf = k => k === 'b' ? '**' : k === 'i' ? '*' : k === 'u' ? '__' : '{{' + k.slice(2) + '|';
   const zu = k => k === 'b' ? '**' : k === 'i' ? '*' : k === 'u' ? '__' : '}}';
   let s = '', st = [];
@@ -871,7 +882,7 @@ function mdSegs(segs) {
     while (st.length > k) s += zu(st.pop());
     s += m[1];
     for (const x of g.l) if (!st.includes(x)) { s += auf(x); st.push(x); }
-    s += escT(m[2]);
+    s += escT(m[2], g.l.includes('i'));
     if (m[3]) { while (st.length) s += zu(st.pop()); s += m[3]; }
   }
   while (st.length) s += zu(st.pop());
@@ -915,13 +926,20 @@ function fmtBinden(felder, geaendert) {
   if (vv) { vv.addEventListener('resize', lage); vv.addEventListener('scroll', lage); }
   // Auswahl merken, falls das Feld beim Antippen der Leiste den Fokus verliert
   let bereich = null;
-  const merkeBereich = ev => { ev.preventDefault(); const sel = getSelection(); if (sel.rangeCount && aktiv && aktiv.contains(sel.anchorNode)) bereich = sel.getRangeAt(0).cloneRange(); };
-  bar.addEventListener('pointerdown', merkeBereich);
-  bar.addEventListener('mousedown', merkeBereich);
-  bar.addEventListener('touchstart', merkeBereich, { passive: false });
-  bar.addEventListener('click', ev => {
-    const x = ev.target.closest('[data-fmt]'); if (!x || !aktiv) return;
-    ev.preventDefault();
+  // Auf dem iPhone darf touchstart nicht blockiert werden, sonst kommt kein Antippen an.
+  // Darum: Auswahl beim Berühren merken, Befehl beim Loslassen ausführen (touchend), das verhindert auch, dass das Feld den Fokus verliert.
+  const merke = () => { const sel = getSelection(); if (sel.rangeCount && aktiv && aktiv.contains(sel.anchorNode)) bereich = sel.getRangeAt(0).cloneRange(); };
+  bar.addEventListener('mousedown', ev => { ev.preventDefault(); merke(); });
+  let tx = 0, ty = 0;
+  bar.addEventListener('touchstart', ev => { merke(); tx = ev.touches[0].clientX; ty = ev.touches[0].clientY; }, { passive: true });
+  bar.addEventListener('touchend', ev => {
+    const t = ev.changedTouches[0]; if (Math.hypot(t.clientX - tx, t.clientY - ty) > 10) return; // war Wischen in der Leiste
+    const x = ev.target.closest('[data-fmt]'); if (!x) return;
+    ev.preventDefault(); ausfuehren(x);
+  }, { passive: false });
+  bar.addEventListener('click', ev => { const x = ev.target.closest('[data-fmt]'); if (x) { ev.preventDefault(); ausfuehren(x); } });
+  function ausfuehren(x) {
+    if (!aktiv) return;
     if (document.activeElement !== aktiv) { aktiv.focus(); if (bereich) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(bereich); } }
     const c = x.dataset.fmt;
     if (c === 'farbe') { const fa = bar.querySelector('.fmt-farben'); fa.hidden = !fa.hidden; lage(); return; }
@@ -937,7 +955,7 @@ function fmtBinden(felder, geaendert) {
       if (vorher) try { const a = finde(vorher[0]), b = finde(vorher[1]); if (a && b) sel.setBaseAndExtent(a[0], a[1], b[0], b[1]); } catch (e) { }
     }
     geaendert(aktiv); zustand();
-  });
+  }
 }
 
 function lageIc(v) {
@@ -989,10 +1007,11 @@ function bildGesten() {
       }
     });
     fig.addEventListener('contextmenu', ev => ev.preventDefault());
+    fig.addEventListener('dragstart', ev => ev.preventDefault());
+    fig.addEventListener('selectstart', ev => { if (!ev.target.closest || !ev.target.closest('input, textarea')) ev.preventDefault(); });
   });
 }
 function ziehenStart(i, fig, x, y) {
-  taktil();
   const gh = document.createElement('img'); gh.src = fig.querySelector('img').src; gh.className = 'zieh-geist'; document.body.appendChild(gh);
   const linie = document.createElement('div'); linie.className = 'zieh-linie'; linie.hidden = true; document.body.appendChild(linie);
   fig.classList.add('zieht');
@@ -1003,6 +1022,7 @@ function ziehenStart(i, fig, x, y) {
   });
   ZIEH.st = { i, fig, gh, linie, hilfen, ziel: null };
   ziehenBewegen(x, y);
+  taktil();
 }
 function ziehenBewegen(x, y) {
   const z = ZIEH.st; z.gh.style.transform = `translate(${x - 45}px, ${y - 60}px)`;
@@ -1068,7 +1088,9 @@ function ziehenEnde(anwenden) {
   e.cur = null; render();
 }
 document.addEventListener('touchmove', ev => { if (ZIEH.st) { ev.preventDefault(); const t = ev.touches[0]; ziehenBewegen(t.clientX, t.clientY); } }, { passive: false });
+document.addEventListener('pointermove', ev => { if (ZIEH.st && ev.pointerType !== 'mouse') ziehenBewegen(ev.clientX, ev.clientY); }, { passive: true });
 document.addEventListener('touchend', () => { if (ZIEH.st) ziehenEnde(true); });
+document.addEventListener('pointerup', ev => { if (ZIEH.st && ev.pointerType !== 'mouse') setTimeout(() => { if (ZIEH.st) ziehenEnde(true); }, 30); });
 document.addEventListener('touchcancel', () => { if (ZIEH.st) ziehenEnde(false); });
 document.addEventListener('click', ev => { if (ZIEH.klickWeg && ev.target.closest && ev.target.closest('.edfig')) { ZIEH.klickWeg = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
 document.addEventListener('gesturestart', ev => { if (ev.target.closest && ev.target.closest('.edfig')) ev.preventDefault(); });
@@ -1146,9 +1168,9 @@ function viewEdit(id) {
   const { segs, gruppen } = abschnitte(e.text, medien(e.bilder, e.audio));
   e.gruppen = gruppen;
   const mehrere = e.bilder.length > 1;
-  const edBild = (b, i, g) => `<figure class="edfig g${bildG(e.bilder, g, i)}" data-i="${i}"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten"><img src="${esc(b.url || bildUrl(b, bildG(e.bilder, g, i) < 3))}" alt="" draggable="false"></button>
+  const edBild = (b, i, g) => `<figure class="edfig g${bildG(e.bilder, g, i)}" data-i="${i}"><button class="edimg-b" data-act="fotoedit" data-i="${i}" aria-label="Foto bearbeiten" draggable="false"><img src="${esc(b.url || bildUrl(b, bildG(e.bilder, g, i) < 3))}" alt="" draggable="false"></button>
     <button class="x" data-act="eimgrm" data-i="${i}" aria-label="Foto entfernen">${ic('x')}</button>
-    <input class="cap" data-i="${i}" placeholder="Bildunterschrift" value="${esc(b.u || '')}" autocomplete="off" enterkeyhint="done">
+    ${b.u ? `<input class="cap" data-i="${i}" value="${esc(b.u)}" autocomplete="off" enterkeyhint="done" aria-label="Bildunterschrift">` : ''}
     ${b.x != null ? `<label class="abl"><span class="k">Abschrift</span><textarea class="bxe" data-i="${i}" placeholder="Leer lassen, um sie zu entfernen">${esc(b.x)}</textarea></label>` : ''}
     ${mehrere ? `<button class="tbb${b.tb ? ' on' : ''}" data-act="etitel" data-i="${i}">${b.tb ? 'Titelbild' : 'Als Titelbild'}</button>` : ''}</figure>`;
   const fluss = segs.map((s, i) => `<div class="ed-x${i < segs.length - 1 ? ' zw' : ''}${s ? '' : ' leer'}" contenteditable="true" role="textbox" aria-multiline="true" data-seg="${i}"${i === 0 ? ' id="ex"' : ''} data-ph="${i === 0 ? 'Text' : 'Weiter schreiben …'}">${s ? mdEditHtml(s) : ''}</div>`
@@ -1644,7 +1666,7 @@ const ANLEITUNG = () => [
     <p class="p anl">${I('mic')} In der Mitte sprechen: Die App nimmt auf und schreibt mit. ${I('cam')} «Foto» fotografiert direkt, ${I('pics')} «Upload» nimmt Bilder aus deinen Fotos. ${I('plus')} oben links ist zum Schreiben.</p>
     <p class="p anl">Sagst du am Schluss «Der Titel ist …», wird das der Titel.</p>
     ${bsp(`<span class="hint">«… und dann Regen. Der Titel ist Film Fluss»</span><span class="pfeil">${I('arrowD')}</span><span class="gross">FILM. FLUSS</span>`)}`],
-  ['Text gestalten', `<p class="p anl">Beim Schreiben erscheint über der Tastatur eine Leiste: <b>F</b> fett, <i>K</i> kursiv, <u>U</u> unterstrichen, AA macht das Markierte zu Grossbuchstaben, • und 1. machen eine Liste, ⇥ und ⇤ rücken ein oder aus. Der farbige Punkt hinterlegt Markiertes mit einer Farbe. Zuerst das Wort markieren, dann den Knopf antippen.</p>
+  ['Text gestalten', `<p class="p anl">Beim Schreiben erscheint über der Tastatur eine Leiste: <b>F</b> fett, <i>K</i> kursiv, <u>U</u> unterstrichen, AA macht das Markierte zu Grossbuchstaben, • und 1. machen eine Liste, ⇥ und ⇤ rücken ein oder aus. Der farbige Punkt hinterlegt Markiertes mit einer Farbe. Salbeigrün im Text ist deine eigene Markierung, Vorschläge der App erkennst du an ✓ und ✕ oder «Übernehmen». Zuerst das Wort markieren, dann den Knopf antippen.</p>
     <p class="p anl">Ton: Bei einer Sprachnotiz steht zuerst der Text, dann die Aufnahme. Mit dem x daneben löschst du sie.</p>`],
   ['Rubriken und Schlagwörter', `<p class="p anl">Die <span class="gross">Rubrik</span> sagt, was für eine Art Notiz es ist: Film, Tagebuch, Atelier. Jede Notiz hat höchstens eine. <span class="gross">Schlagwörter</span> sagen, worum es geht: Bahnhof, Hände, Licht. Eine Notiz kann viele haben, und über sie findet die App verwandte Notizen.</p>
     <p class="p anl">Beginnt der Titel mit einer Rubrik und einem Punkt, ordnet die App die Notiz selbst ein:</p>

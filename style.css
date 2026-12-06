@@ -437,7 +437,7 @@ label.btn { cursor: pointer; }
 .fmt-farben { padding-top: 4px; }
 .fmtbar .fb { flex: none; min-width: 38px; height: 38px; border-radius: 19px; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; color: var(--fg); }
 .fmtbar .fb.on { background: var(--fg); color: var(--bg); }
-.fmtbar .fsw { width: 20px; height: 20px; border-radius: 50%; display: block; background: conic-gradient(#f3e7a1 0 25%, #f3cdc6 0 50%, #c8daf0 0 75%, #ddd1ee 0); }
+.fmtbar .fsw { width: 20px; height: 20px; border-radius: 50%; display: block; background: conic-gradient(#f3e7a1 0 20%, #f3cdc6 0 40%, #c8daf0 0 60%, #ddd1ee 0 80%, #cdd9c5 0); }
 .fmtbar .fsw.leer { background: transparent; box-shadow: inset 0 0 0 1px var(--fg); }
 body.mit-fmt .view { padding-bottom: 120px; }
 /* Fett nur im Notiztext selbst (Wunsch Lisa); sonst gilt: kein Halbfett */
@@ -471,3 +471,10 @@ body.mit-fmt .view { padding-bottom: 120px; }
 .doc.b-klein .d-imgs.reihe img { max-height: 60mm; } .doc.b-mittel .d-imgs.reihe img { max-height: 110mm; } .doc.b-gross .d-imgs.reihe img { max-height: 180mm; }
 .zieh-hilfe { position: fixed; top: 0; bottom: 0; width: 2px; z-index: 58; pointer-events: none; background: repeating-linear-gradient(var(--fg) 0 6px, transparent 6px 12px); opacity: .35; }
 .zieh-hilfe.an { opacity: 1; background: var(--fg); width: 3px; box-shadow: 0 0 10px var(--fg); }
+/* iPhone: Fotos beim Bearbeiten nicht vom System «anheben» lassen (sonst kommt das eigene Ziehen nicht an) */
+.edfig, .edfig * { -webkit-touch-callout: none; -webkit-user-drag: none; -webkit-user-select: none; user-select: none; }
+.edfig input, .edfig textarea { -webkit-user-select: text; user-select: text; }
+.zieh-hilfe.an { background-image: none; background-color: var(--fg); opacity: 1; }
+/* Aktive Linie: gestrichelt schwarz (Wunsch Lisa), inaktive blass gestrichelt */
+.zieh-hilfe.an { background: repeating-linear-gradient(var(--fg) 0 6px, transparent 6px 12px); opacity: 1; width: 2px; box-shadow: none; }
+.zieh-linie { background: repeating-linear-gradient(90deg, var(--fg) 0 6px, transparent 6px 12px); box-shadow: none; height: 2px; }

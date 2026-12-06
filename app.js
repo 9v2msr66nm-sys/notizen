@@ -1205,12 +1205,26 @@ function viewNotiz(n) {
   </div>`;
 }
 
+function e0tags(e) { return Array.isArray(e.tags) && Array.isArray(e.abgelehnt); }
+// Schlagwörter auch beim Bearbeiten (Wunsch Lisa): gleiche Chips und Vorschläge wie in der Notiz
+function editTagsHtml(e) {
+  const vs = vorschlaege({ title: e.title, text: e.text, tags: e.tags, abgelehnt: e.abgelehnt, bilder: e.bilder });
+  return `<div class="k mt">Schlagwörter</div>
+    <div class="chips">
+      ${e.tags.map(t => `<span class="ch on">${esc(t)}<button class="cx" data-act="etagrm" data-v="${esc(t)}" aria-label="Entfernen" style="display:inline-flex;padding-left:4px">${ic('x', 'sm')}</button></span>`).join('')}
+      ${vs.map(t => `<span class="ch sug"><button data-act="etagok" data-v="${esc(t)}">${esc(t)}&nbsp;${ic('ok')}</button><button data-act="etagno" data-v="${esc(t)}" aria-label="Ablehnen">${ic('x')}</button></span>`).join('')}
+      ${e.tagNeu ? `<span class="ch"><input id="etaginp" placeholder="Schlagwort" enterkeyhint="done"></span>` : `<button class="ch add" data-act="etagadd">+ Schlagwort</button>`}
+    </div>
+    ${vs.length > 1 ? `<p class="small" style="margin-top:8px"><button data-act="etagall" style="text-decoration:underline;text-underline-offset:2px">Alle Vorschläge übernehmen</button></p>` : ''}`;
+}
 function viewEdit(id) {
   if (!S.edit || S.edit.id !== id) {
     const n = id ? S.byId.get(id) : null;
     S.edit = { id, title: n ? n.title : '', text: n ? n.text : '', rubrik: n ? n.rubrik : null, manuell: !!(n && n.rubrik),
-      bilder: n ? (n.bilder || []).slice() : [], audio: n ? (n.audio || []).slice() : [] };
+      bilder: n ? (n.bilder || []).slice() : [], audio: n ? (n.audio || []).slice() : [],
+      tags: n ? (n.tags || []).slice() : [], abgelehnt: n ? (n.abgelehnt || []).slice() : [] };
   }
+  if (!e0tags(S.edit)) { const n = id ? S.byId.get(id) : null; S.edit.tags = n ? (n.tags || []).slice() : []; S.edit.abgelehnt = n ? (n.abgelehnt || []).slice() : []; }
   const e = S.edit;
   if (e.bilder.some(b => b.p == null)) e.bilder = e.bilder.map(b => b.p == null ? Object.assign({}, b, { p: e.text.length }) : b);
   if (e.audio.some(a => a.p == null)) e.audio = e.audio.map(a => a.p == null ? Object.assign({}, a, { p: e.text.length }) : a);
@@ -1249,6 +1263,7 @@ function viewEdit(id) {
     <div class="k mt">Rubrik</div>
     <div class="chips">${rubChips.join('')}</div>
     <p class="small" style="margin-top:10px">Die Rubrik sagt, was für eine Art Notiz es ist. Worum es geht, sagen die Schlagwörter. Beginnt der Titel mit einer Rubrik und einem Punkt, z.B. «Film. Erstes Bild», ordnet die App die Notiz selbst ein.</p>
+    ${editTagsHtml(e)}
     ${id ? `<div class="mt"><button class="btn sm" data-act="del">${S.delConfirm ? 'Wirklich löschen?' : 'Notiz löschen'}</button></div>` : ''}
   </div>`;
 }
@@ -1361,7 +1376,8 @@ async function editSpeichern() {
     if (weg.length) await DB.del('blobs', weg);
   }
   const n = Object.assign(alt || { id, created: Date.now(), tags: [], abgelehnt: [] },
-    { title: e.title.trim(), text, rubrik: e.rubrik || null, bilder, audio, updated: Date.now() });
+    { title: e.title.trim(), text, rubrik: e.rubrik || null, bilder, audio, updated: Date.now() },
+    e0tags(e) ? { tags: e.tags.slice(), abgelehnt: e.abgelehnt.slice() } : {});
   await speichern(n);
   S.edit = null;
   if (alt) zurueck(); else ersetze('#/n/' + encodeURIComponent(id));
@@ -1510,7 +1526,7 @@ document.addEventListener('click', ev => { if (BZ.weg && ev.target.closest && ev
 function merken() {
   const e = S.edit; if (!e) return;
   e.verlauf = e.verlauf || [];
-  e.verlauf.push({ title: e.title, text: e.text, rubrik: e.rubrik, manuell: e.manuell, bilder: e.bilder.slice(), audio: e.audio.slice(), ocrListe: e.ocr ? e.ocr.liste.slice() : null });
+  e.verlauf.push({ title: e.title, text: e.text, rubrik: e.rubrik, manuell: e.manuell, bilder: e.bilder.slice(), audio: e.audio.slice(), tags: (e.tags || []).slice(), abgelehnt: (e.abgelehnt || []).slice(), ocrListe: e.ocr ? e.ocr.liste.slice() : null });
   if (e.verlauf.length > 100) e.verlauf.shift();
 }
 function editRueckgaengig() {
@@ -2600,6 +2616,11 @@ document.addEventListener('click', async ev => {
     case 'save': await editSpeichern(); break;
     case 'erub': merken(); S.edit.rubrik = v || null; S.edit.manuell = true; render(); break;
     case 'eundo': editRueckgaengig(); break;
+    case 'etagok': merken(); S.edit.tags = S.edit.tags.concat(v); render(); break;
+    case 'etagall': { merken(); const e = S.edit; e.tags = e.tags.concat(vorschlaege({ title: e.title, text: e.text, tags: e.tags, abgelehnt: e.abgelehnt, bilder: e.bilder })); render(); break; }
+    case 'etagno': merken(); S.edit.abgelehnt = S.edit.abgelehnt.concat(v); render(); break;
+    case 'etagrm': merken(); S.edit.tags = S.edit.tags.filter(t => t !== v); render(); break;
+    case 'etagadd': S.edit.tagNeu = true; render(); { const i = $('#etaginp'); if (i) i.focus(); } break;
     case 'eblk': S.edit.bloecke = !S.edit.bloecke; S.edit.blkSel = null; if (document.activeElement) document.activeElement.blur(); scrollTo(0, 0); render(); break;
     case 'bsel': { const k = +el.dataset.b; S.edit.blkSel = S.edit.blkSel === k ? null : k; render(); break; }
     case 'bbearb': blockBearbeiten(+el.dataset.b); break;
@@ -2670,6 +2691,15 @@ document.addEventListener('keydown', async ev => {
     }
     S.tagInput = false; render();
   }
+  if (ev.target.id === 'etaginp' && S.edit) {
+    ev.preventDefault(); const t = ev.target.value.trim(); const e = S.edit;
+    if (t) {
+      let name = t[0].toUpperCase() + t.slice(1);
+      for (const x of alleTags().values()) if (aehnlich(x, name)) { name = x; break; }
+      if (!e.tags.some(x => norm(x) === norm(name))) { merken(); e.tags = e.tags.concat(name); }
+    }
+    e.tagNeu = false; render();
+  }
   if (ev.target.id === 'rubinp') {
     const t = ev.target.value.trim();
     if (t) { merken(); const name = t[0].toUpperCase() + t.slice(1); if (!S.rubriken.includes(name)) { S.rubriken.push(name); await rubrikenSpeichern(); } S.edit.rubrik = name; S.edit.manuell = true; }
@@ -2683,6 +2713,7 @@ document.addEventListener('keydown', async ev => {
   if (ev.target.id === 'q') ev.target.blur();
 });
 document.addEventListener('focusout', ev => {
+  if (ev.target.id === 'etaginp' && !ev.target.value.trim()) setTimeout(() => { if (S.edit && S.edit.tagNeu) { S.edit.tagNeu = false; render(); } }, 150);
   if (ev.target.id === 'taginp' && !ev.target.value.trim()) setTimeout(() => { if (S.tagInput) { S.tagInput = false; render(); } }, 150);
 });
 

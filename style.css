@@ -479,3 +479,35 @@ body.mit-fmt .view { padding-bottom: 120px; }
 .zieh-hilfe.an { background: repeating-linear-gradient(var(--fg) 0 6px, transparent 6px 12px); opacity: 1; width: 2px; box-shadow: none; }
 .zieh-linie { background: repeating-linear-gradient(90deg, var(--fg) 0 6px, transparent 6px 12px); box-shadow: none; height: 2px; }
 .fmt-farben[hidden] { display: none; }
+.edfig.gehalten { transform: scale(.97); transition: transform .12s; }
+.reihe > .umbruch { flex-basis: 100%; height: 0; }
+.edfig.kante-o { box-shadow: 0 -4px 0 var(--fg), 0 -10px 14px -4px var(--fg); }
+.edfig.kante-u { box-shadow: 0 4px 0 var(--fg), 0 10px 14px -4px var(--fg); }
+/* Blöcke: Absätze und Bildreihen verschieben */
+.blks { margin-top: 6px; }
+.blk { padding: 8px 10px; margin: 0 -10px 4px; border-radius: 0; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .12s; }
+.blk .txt { margin: 0; }
+.blk .txt p:last-child, .blk .txt ul:last-child, .blk .txt ol:last-child { margin-bottom: 0; }
+.blk.sel { outline: 1px solid currentColor; }
+.blk.gehalten { transform: scale(.98); }
+.blk.zieht { outline: 1px dashed currentColor; }
+.blk-geist { position: fixed; left: 0; top: 0; margin: 0; z-index: 60; pointer-events: none; background: var(--bg, #fff); outline: 1px solid currentColor; }
+.blk-m { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.blk-m img { width: 64px; height: 64px; object-fit: cover; display: block; }
+.blk-ton { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.blk-akt { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 12px; font-size: 13px; }
+.blk-akt button { text-decoration: underline; text-underline-offset: 2px; padding: 6px 0; }
+/* Text erkennen: Bilder auswählen */
+.ocrwahl { margin: 14px 0 6px; }
+.ow-bilder { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.ow { position: relative; padding: 0; width: 72px; height: 72px; outline-offset: 2px; }
+.ow img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ow.on { outline: 2px solid currentColor; }
+.ow-ok { position: absolute; right: 3px; top: 3px; background: var(--bg); color: var(--fg); display: inline-flex; border-radius: 50%; padding: 1px; }
+.ocr-b button[disabled] { text-decoration: none; opacity: 1; }
+/* Gerade ziehen: vier Punkte, Linien dazwischen */
+.fe-viereck { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.fe-viereck polygon { fill: rgba(255,255,255,.12); stroke: #fff; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.fe-pt { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; touch-action: none; cursor: grab; }
+.fe-pt::after { content: ''; position: absolute; left: 13px; top: 13px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.35); box-sizing: border-box; }
+.fe-pt.an::after { background: #fff; }

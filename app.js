@@ -980,19 +980,27 @@ function caretBei(x, y) {
 // Gesten an Fotos beim Bearbeiten: zwei Finger = Grösse, lange halten = verschieben
 const ZIEH = { st: null, klickWeg: false };
 function gruppeVonBild(e, i) { const st = bildStelle(e.bilder[i], e.text.length); return e.bilder.map((b, k) => k).filter(k => bildStelle(e.bilder[k], e.text.length) === st); }
+// Fotos beim Bearbeiten (Wunsch Lisa): zweimal tippen = einen Schritt grösser (Drittel → Hälfte → ganz → Drittel),
+// lange halten und loslassen = Foto bearbeiten, lange halten und weiterziehen = verschieben, zwei Finger = Grösse.
+const BILDTAP = { i: -1, t: 0 };
+function bildGroesserTippen(i) {
+  const e = S.edit; const g = bildG(e.bilder, gruppeVonBild(e, i), i); const neu = g === 3 ? 2 : g === 2 ? 1 : 3;
+  merken(); e.bilder[i] = Object.assign({}, e.bilder[i], { g: neu }); taktil(); render();
+}
 function bildGesten() {
   const e = S.edit; const GR = [3, 2, 1];
   document.querySelectorAll('.edfig').forEach(fig => {
-    const i = +fig.dataset.i; let d0 = null, gA = 0, gN = 0, lang = null, sx = 0, sy = 0;
+    const i = +fig.dataset.i; let d0 = null, gA = 0, gN = 0, lang = null, sx = 0, sy = 0, phase = null;
+    fig.addEventListener('dblclick', ev => { ev.preventDefault(); bildGroesserTippen(i); });
     const abst = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     fig.addEventListener('touchstart', ev => {
       if (ev.touches.length === 2) {
         clearTimeout(lang); lang = null; ev.preventDefault();
         d0 = abst(ev.touches); gA = gN = bildG(e.bilder, gruppeVonBild(e, i), i); return;
       }
-      if (ev.touches.length !== 1 || ev.target.closest('input, textarea, .x, .tbb')) return;
-      sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
-      lang = setTimeout(() => { lang = null; ziehenStart(i, fig, sx, sy); }, 450);
+      if (ev.touches.length !== 1 || ev.target.closest('input, textarea, .x, .tbb')) { phase = null; return; }
+      sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; phase = 'wartet';
+      lang = setTimeout(() => { lang = null; phase = 'gehalten'; fig.classList.add('gehalten'); taktil(); }, 450);
     }, { passive: false });
     fig.addEventListener('touchmove', ev => {
       if (d0 && ev.touches.length === 2) {
@@ -1003,10 +1011,24 @@ function bildGesten() {
         fig.classList.remove('g1', 'g2', 'g3'); fig.classList.add('g' + gN);
         return;
       }
-      if (lang) { const t = ev.touches[0]; if (Math.hypot(t.clientX - sx, t.clientY - sy) > 8) { clearTimeout(lang); lang = null; } }
+      const t = ev.touches[0]; const weg = Math.hypot(t.clientX - sx, t.clientY - sy) > 8;
+      if (phase === 'wartet' && weg) { clearTimeout(lang); lang = null; phase = null; return; } // war Scrollen
+      if (phase === 'gehalten') {
+        ev.preventDefault();
+        if (weg && !ZIEH.st) { phase = 'zieht'; fig.classList.remove('gehalten'); ziehenStart(i, fig, sx, sy); ziehenBewegen(t.clientX, t.clientY); }
+      }
     }, { passive: false });
     fig.addEventListener('touchend', ev => {
-      clearTimeout(lang); lang = null;
+      clearTimeout(lang); lang = null; fig.classList.remove('gehalten');
+      const ph = phase; phase = null;
+      if (!d0 && ev.target.closest && !ev.target.closest('input, textarea, .x, .tbb')) {
+        if (ph === 'gehalten') { ev.preventDefault(); fotoOeffnen(i); return; }
+        if (ph === 'wartet') {
+          ev.preventDefault(); const jetzt = Date.now();
+          if (BILDTAP.i === i && jetzt - BILDTAP.t < 350) { BILDTAP.i = -1; bildGroesserTippen(i); } else { BILDTAP.i = i; BILDTAP.t = jetzt; }
+          return;
+        }
+      }
       if (d0 && ev.touches.length < 2) {
         d0 = null; ZIEH.klickWeg = true; setTimeout(() => { ZIEH.klickWeg = false; }, 400);
         if (gN !== gA) { merken(); e.bilder[i] = Object.assign({}, e.bilder[i], { g: gN }); taktil(); render(); }
@@ -1028,12 +1050,11 @@ function ziehenStart(i, fig, x, y) {
   });
   ZIEH.st = { i, fig, gh, linie, hilfen, ziel: null };
   ziehenBewegen(x, y);
-  taktil();
 }
 function ziehenBewegen(x, y) {
   const z = ZIEH.st; z.gh.style.transform = `translate(${x - 45}px, ${y - 60}px)`;
   if (y < 80) scrollBy(0, -14); else if (y > innerHeight - 80) scrollBy(0, 14);
-  document.querySelectorAll('.kante-l, .kante-r').forEach(f => f.classList.remove('kante-l', 'kante-r'));
+  document.querySelectorAll('.kante-l, .kante-r, .kante-o, .kante-u').forEach(f => f.classList.remove('kante-l', 'kante-r', 'kante-o', 'kante-u'));
   z.linie.hidden = true; z.ziel = null; z.hilfen.forEach(h => h.el.classList.remove('an'));
   const el = document.elementFromPoint(x, y); if (!el) return;
   // In der eigenen Reihe: nächste Hilfslinie (links, Mitte, rechts) wählt die Lage
@@ -1045,7 +1066,8 @@ function ziehenBewegen(x, y) {
   }
   const f = el.closest('.edfig');
   if (f && f !== z.fig) {
-    const r = f.getBoundingClientRect(); const seite = x < r.left + r.width / 2 ? 'l' : 'r';
+    const r = f.getBoundingClientRect(); const dy = (y - r.top) / r.height;
+    const seite = dy < 0.25 ? 'o' : dy > 0.75 ? 'u' : x < r.left + r.width / 2 ? 'l' : 'r';
     f.classList.add('kante-' + seite); z.ziel = { art: 'bild', j: +f.dataset.i, seite }; return;
   }
   const feld = el.closest('.ed-x'); if (!feld) return;
@@ -1066,21 +1088,41 @@ function ziehenBewegen(x, y) {
 function ziehenEnde(anwenden) {
   const z = ZIEH.st; ZIEH.st = null; if (!z) return;
   z.gh.remove(); z.linie.remove(); z.hilfen.forEach(h => h.el.remove()); z.fig.classList.remove('zieht');
-  document.querySelectorAll('.kante-l, .kante-r').forEach(f => f.classList.remove('kante-l', 'kante-r'));
+  document.querySelectorAll('.kante-l, .kante-r, .kante-o, .kante-u').forEach(f => f.classList.remove('kante-l', 'kante-r', 'kante-o', 'kante-u'));
   ZIEH.klickWeg = true; setTimeout(() => { ZIEH.klickWeg = false; }, 400);
   const e = S.edit; if (!anwenden || !z.ziel || !e) return;
   const b = e.bilder[z.i];
+  if (z.ziel.art === 'bild' && (z.ziel.seite === 'o' || z.ziel.seite === 'u')) {
+    // Über oder unter ein anderes Bild: eigene Zeile über oder unter dessen Zeile, Grösse bleibt
+    merken();
+    const t = e.bilder[z.ziel.j]; const st = bildStelle(t, e.text.length);
+    let rest = e.bilder.filter((x, k) => k !== z.i).map(x => Object.assign({}, x));
+    const gr = rest.map((x, k) => k).filter(k => bildStelle(rest[k], e.text.length) === st);
+    // Zeilen der Gruppe bestimmen
+    const ti = rest.findIndex(x => bkey(x) === bkey(t) && x.p === t.p);
+    let anfang = ti; while (anfang > gr[0] && !rest[anfang].nz) anfang--;
+    let ende = ti; while (ende < gr[gr.length - 1] && !rest[ende + 1].nz) ende++;
+    const neu = Object.assign({}, b, { p: t.p }); delete neu.nz;
+    if (z.ziel.seite === 'o') {
+      neu.nz = !!rest[anfang].nz; rest[anfang].nz = true; rest.splice(anfang, 0, neu);
+    } else {
+      neu.nz = true; if (rest[ende + 1] && bildStelle(rest[ende + 1], e.text.length) === st) rest[ende + 1].nz = true; rest.splice(ende + 1, 0, neu);
+    }
+    e.bilder = rest; e.cur = null; render(); return;
+  }
   if (z.ziel.art === 'lage') {
     merken(); const st = bildStelle(b, e.text.length);
     e.bilder = e.bilder.map(x => bildStelle(x, e.text.length) === st ? Object.assign({}, x, { l: z.ziel.v }) : x);
   } else if (z.ziel.art === 'bild') {
     // An ein anderes Bild heran: gleiche Grösse, gleiche Reihe, an dieser Kante
     const t = e.bilder[z.ziel.j]; const g = gruppeVonBild(e, z.ziel.j);
-    const neu = Object.assign({}, b, { p: t.p, g: bildG(e.bilder, g, z.ziel.j) });
+    const neu = Object.assign({}, b, { p: t.p, g: bildG(e.bilder, g, z.ziel.j) }); delete neu.nz;
     const la = reiheLage(e.bilder, g); if (la) neu.l = la;
     merken();
     const rest = e.bilder.filter((x, k) => k !== z.i); let k = rest.indexOf(t) + (z.ziel.seite === 'r' ? 1 : 0);
-    if (!t.g) { const tg = Object.assign({}, t, { g: neu.g }); rest[rest.indexOf(t)] = tg; }
+    const tk = rest.indexOf(t); const tg = Object.assign({}, t, { g: t.g || neu.g });
+    if (z.ziel.seite === 'l' && t.nz) { neu.nz = true; delete tg.nz; }
+    rest[tk] = tg;
     rest.splice(k, 0, neu); e.bilder = rest;
   } else {
     // Zwischen Absätze: ans Ende der Zeile, auf die gezeigt wurde
@@ -1104,6 +1146,8 @@ document.addEventListener('gesturestart', ev => { if (ev.target.closest && ev.ta
 // Bildgrösse g: 3 = ein Drittel, 2 = die Hälfte, 1 = ganze Breite. Lage l der Reihe: l, m, r.
 // Ohne Wahl: ein Bild allein ganz breit, zwei je die Hälfte, mehr je ein Drittel.
 function bildG(bilder, g, j) { return bilder[j].g || (g.length === 1 ? 1 : g.length === 2 ? 2 : 3); }
+// nz = dieses Bild beginnt eine neue Zeile in seiner Bildgruppe (oben/unten an ein anderes Bild gesetzt)
+const umbruch = (bilder, g, j) => bilder[j].nz && g.indexOf(j) > 0 ? '<span class="umbruch"></span>' : '';
 function reiheLage(bilder, g) { return (g.map(j => bilder[j].l).find(Boolean)) || 'm'; }
 
 // Tonaufnahmen haben wie Bilder eine Stelle im Text (p). Für die Abschnitte zählen beide zusammen: zuerst die Bilder, dann der Ton.
@@ -1124,10 +1168,10 @@ function flussHtml(n, druck) {
     const ab = j => `<div class="${druck ? 'd-ab' : 'ab'}"><span class="k">Abschrift</span>${absaetze(bilder[j].x)}</div>`;
     const ohne = g.filter(j => !(bilder[j].x || '').trim()), mit = g.filter(j => (bilder[j].x || '').trim());
     if (druck) {
-      if (ohne.length) h += `<div class="d-imgs reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => `<figure class="g${bildG(bilder, ohne, j)}"><img src="${esc(bildUrl(bilder[j], true))}" alt="">${cap(j)}</figure>`).join('')}</div>`;
+      if (ohne.length) h += `<div class="d-imgs reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => `${umbruch(bilder, ohne, j)}<figure class="g${bildG(bilder, ohne, j)}"><img src="${esc(bildUrl(bilder[j], true))}" alt="">${cap(j)}</figure>`).join('')}</div>`;
       mit.forEach(j => { h += `<div class="d-paar"><figure><img src="${esc(bildUrl(bilder[j], true))}" alt="">${cap(j)}</figure>${ab(j)}</div>`; });
     } else {
-      if (ohne.length) h += `<div class="reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => { const gg = bildG(bilder, ohne, j); return `<figure class="g${gg}"><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], gg < 3))}" alt=""></button>${cap(j)}</figure>`; }).join('')}</div>`;
+      if (ohne.length) h += `<div class="reihe l-${reiheLage(bilder, ohne)}">${ohne.map(j => { const gg = bildG(bilder, ohne, j); return `${umbruch(bilder, ohne, j)}<figure class="g${gg}"><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], gg < 3))}" alt=""></button>${cap(j)}</figure>`; }).join('')}</div>`;
       mit.forEach(j => { h += `<div class="paar"><div class="imgs eins"><figure><button data-act="lb" data-i="${j}"><img src="${esc(bildUrl(bilder[j], true))}" alt=""></button>${cap(j)}</figure></div>${ab(j)}</div>`; });
     }
   });
@@ -1182,16 +1226,17 @@ function viewEdit(id) {
   const fluss = segs.map((s, i) => `<div class="ed-x${i < segs.length - 1 ? ' zw' : ''}${s ? '' : ' leer'}" contenteditable="true" role="textbox" aria-multiline="true" data-seg="${i}"${i === 0 ? ' id="ex"' : ''} data-ph="${i === 0 ? 'Text' : 'Weiter schreiben …'}">${s ? mdEditHtml(s) : ''}</div>`
     + (gruppen[i] ? audioHtml(e.audio, true, gruppen[i].filter(j => j >= nb).map(j => j - nb)) : '')
     + (gruppen[i] && gruppen[i].some(j => j < nb) ? (g => { const la = reiheLage(e.bilder, g);
-      return `<div class="edimgs reihe l-${la}">${g.map(j => edBild(e.bilder[j], j, g)).join('')}</div>`; })(gruppen[i].filter(j => j < nb)) : '')).join('');
+      return `<div class="edimgs reihe l-${la}">${g.map(j => umbruch(e.bilder, g, j) + edBild(e.bilder[j], j, g)).join('')}</div>`; })(gruppen[i].filter(j => j < nb)) : '')).join('');
   const rubChips = [`<button class="ch ${!e.rubrik ? 'on' : ''}" data-act="erub" data-v="">Keine</button>`]
     .concat(S.rubriken.map(r => `<button class="ch ${e.rubrik === r ? 'on' : ''}" data-act="erub" data-v="${esc(r)}">${esc(r)}</button>`))
     .concat(S.newRub ? [`<span class="ch"><input id="rubinp" placeholder="Neue Rubrik" enterkeyhint="done"></span>`] : [`<button class="ch add" data-act="erubneu">+ Neue Rubrik</button>`]);
   return `<div class="view">
     <header class="top"><button class="txtbtn" data-act="cancel">Abbrechen</button>
-      <div class="grp"><button class="ib undo" data-act="eundo" aria-label="Rückgängig" ${e.verlauf && e.verlauf.length ? '' : 'disabled'}>${ic('undo')}</button>
+      <div class="grp"><button class="txtbtn" data-act="eblk">${e.bloecke ? 'Schreiben' : 'Blöcke'}</button><button class="ib undo" data-act="eundo" aria-label="Rückgängig" ${e.verlauf && e.verlauf.length ? '' : 'disabled'}>${ic('undo')}</button>
       <button class="txtbtn b" data-act="save">Fertig</button></div></header>
     <input class="ed-t" id="et" placeholder="Titel, z.B. Film. Szene am Bahnhof" value="${esc(e.title)}" autocomplete="off">
-    ${fluss}
+    ${e.bloecke ? `<div class="blks">${bloeckeHtml(e)}</div>
+    <p class="small" style="margin-top:8px">Antippen: auswählen, dann verschieben oder löschen. Lange halten: bearbeiten. Lange halten und ziehen: an eine andere Stelle.</p>` : `${fluss}
     ${fmtLeisteHtml()}
     ${ocrHtml()}
     <div class="tools">
@@ -1200,7 +1245,7 @@ function viewEdit(id) {
       <label class="btn sm">${ic('pics')}Upload<input type="file" accept="image/*" multiple class="efile"></label>
       ${e.bilder.length ? `<button class="btn sm" data-act="ocrall">${ic('txt')}Text erkennen</button>` : ''}
     </div>
-    <p class="small" style="margin-top:8px">Fotos kommen an die Stelle, wo du zuletzt geschrieben hast.${e.bilder.length ? ' Foto antippen zum Zuschneiden oder Drehen. Mit zwei Fingern grösser oder kleiner ziehen. Lange halten und verschieben: an die Hilfslinie links, Mitte oder rechts, zwischen Absätze oder an ein anderes Bild.' : ''}</p>
+    <p class="small" style="margin-top:8px">Fotos kommen an die Stelle, wo du zuletzt geschrieben hast.${e.bilder.length ? ' Zweimal tippen: Foto einen Schritt grösser. Lange halten: zuschneiden oder drehen. Lange halten und ziehen: verschieben, an die Hilfslinie links, Mitte oder rechts, zwischen Absätze oder an ein anderes Bild.' : ''} Mit «Blöcke» oben verschiebst du ganze Absätze.</p>`}
     <div class="k mt">Rubrik</div>
     <div class="chips">${rubChips.join('')}</div>
     <p class="small" style="margin-top:10px">Die Rubrik sagt, was für eine Art Notiz es ist. Worum es geht, sagen die Schlagwörter. Beginnt der Titel mit einer Rubrik und einem Punkt, z.B. «Film. Erstes Bild», ordnet die App die Notiz selbst ein.</p>
@@ -1223,6 +1268,7 @@ function editBinden() {
     if (neu !== S.edit.rubrik) { S.edit.rubrik = neu; document.querySelectorAll('[data-act="erub"]').forEach(b => b.classList.toggle('on', (b.dataset.v || null) === neu)); }
   };
   t.addEventListener('input', auto);
+  if (S.edit.bloecke) { t.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); t.blur(); } }); bloeckeGesten(); return; }
   t.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); x.focus(); const r = document.createRange(); r.setStart(x, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } });
   // Mehrere Textfelder, dazwischen die Bilder. Beim Tippen wird daraus wieder ein Text mit den Stellen der Bilder.
   // Stelle der Schreibmarke, gezählt im gespeicherten Text (für neue Fotos)
@@ -1254,7 +1300,8 @@ function editBinden() {
   document.querySelectorAll('.efile').forEach(f => f.addEventListener('change', async () => {
     const neu = await fotosLesen(f.files); f.value = ''; if (neu.length) { merken(); bilderEinfuegen(neu); } render(); if (neu.length) textErkennen(neu);
   }));
-  if (!S.edit.id && !S.edit.title && !S.edit.text) t.focus();
+  if (S.edit.springen) springenNachRender();
+  else if (!S.edit.id && !S.edit.title && !S.edit.text) t.focus();
 }
 // Neue Fotos kommen ans Ende der Zeile, in der zuletzt geschrieben wurde (sonst ans Ende).
 function bilderEinfuegen(neu) {
@@ -1320,6 +1367,143 @@ async function editSpeichern() {
   if (alt) zurueck(); else ersetze('#/n/' + encodeURIComponent(id));
 }
 
+// ---------- Blöcke (Wunsch Lisa): Absätze und Bildgruppen als Blöcke verschieben, antippen zum Bearbeiten ----------
+// Ein Textblock = ein Absatz (eine Zeile) oder eine ganze Liste. Ein Medienblock = eine Reihe Fotos und/oder Tonaufnahmen.
+function bloeckeVon(e) {
+  const all = medien(e.bilder, e.audio); const { segs, gruppen } = abschnitte(e.text, all); const out = [];
+  segs.forEach((s, i) => {
+    let cur = null;
+    for (const l of s.split('\n')) {
+      if (!l.trim()) { if (cur) cur.lz++; continue; }
+      const liste = !!mdZeile(l).typ;
+      if (cur && liste && cur.liste && !cur.lz) { cur.t += '\n' + l; continue; }
+      cur = { art: 'text', t: l, lz: 0, liste }; out.push(cur);
+    }
+    if (gruppen[i] && gruppen[i].length) out.push({ art: 'medien', js: gruppen[i] });
+  });
+  return out;
+}
+function bloeckeAnwenden(e, out) {
+  const nb = e.bilder.length; const all = medien(e.bilder, e.audio).map(x => Object.assign({}, x));
+  let text = '', vor = null; const bi = [], au = [];
+  for (const bl of out) {
+    if (bl.art === 'text') {
+      text = !text ? bl.t : vor && vor.art === 'text' ? text + '\n' + '\n'.repeat(vor.lz) + bl.t : text + '\n\n' + bl.t;
+    } else bl.js.forEach(j => { all[j].p = text.length; (j < nb ? bi : au).push(all[j]); });
+    vor = bl;
+  }
+  e.text = text; e.bilder = bi; e.audio = au; e.cur = null;
+}
+function bloeckeHtml(e) {
+  const out = bloeckeVon(e); const nb = e.bilder.length; const all = medien(e.bilder, e.audio);
+  if (!out.length) return '<p class="small"><i>Noch nichts zum Verschieben.</i></p>';
+  return out.map((bl, k) => {
+    const an = e.blkSel === k;
+    const inhalt = bl.art === 'text' ? `<div class="txt">${mdHtml(bl.t)}</div>`
+      : `<div class="blk-m">${bl.js.filter(j => j < nb).map(j => `<img src="${esc(all[j].url || bildUrl(all[j], false))}" alt="" draggable="false">`).join('')}${bl.js.filter(j => j >= nb).map(() => `<span class="blk-ton">${ic('mic', 'sm')}Tonaufnahme</span>`).join('')}</div>`;
+    return `<div class="blk${an ? ' sel' : ''}" data-act="bsel" data-b="${k}">${inhalt}</div>`
+      + (an ? `<div class="blk-akt"><button data-act="bbearb" data-b="${k}">Bearbeiten</button>${k > 0 ? `<button data-act="bschieb" data-b="${k}" data-v="-1">Nach oben</button>` : ''}${k < out.length - 1 ? `<button data-act="bschieb" data-b="${k}" data-v="1">Nach unten</button>` : ''}<button data-act="bweg" data-b="${k}">Löschen</button></div>` : '');
+  }).join('');
+}
+function blockVerschieben(von, nach) {
+  const e = S.edit; const out = bloeckeVon(e); if (von === nach || von < 0 || von >= out.length) return;
+  merken(); const [bl] = out.splice(von, 1); const ziel = Math.max(0, Math.min(out.length, nach)); out.splice(ziel, 0, bl);
+  bloeckeAnwenden(e, out);
+  // Auswahl bleibt beim verschobenen Block
+  const neu = bloeckeVon(e); let k = ziel; if (!neu[k] || neu[k].art !== bl.art) k = neu.findIndex(x => x.art === bl.art && (x.art !== 'text' || x.t === bl.t)); e.blkSel = k;
+  taktil(); render();
+}
+function blockLoeschen(k) {
+  const e = S.edit; const out = bloeckeVon(e); const bl = out[k]; if (!bl) return;
+  merken(); const nb = e.bilder.length; const all = medien(e.bilder, e.audio);
+  // Fotos weg, ihre Abschrift bleibt als Text an dieser Stelle
+  const ersatz = bl.art === 'medien' ? bl.js.filter(j => j < nb && (all[j].x || '').trim()).map(j => ({ art: 'text', t: all[j].x.trim(), lz: 0 })) : [];
+  out.splice(k, 1, ...ersatz);
+  // Medien, die in keinem Block mehr stehen, fallen beim Zusammensetzen weg
+  bloeckeAnwenden(e, out);
+  e.blkSel = null; render();
+}
+// Wechsel zurück zum Schreiben, Schreibmarke ans Ende des gewählten Absatzes
+function blockBearbeiten(k) {
+  const e = S.edit; const out = bloeckeVon(e); const bl = out[k]; e.bloecke = false; e.blkSel = null;
+  let seg = 0, zeile = -1, n = 0;
+  for (let q = 0; q <= k && q < out.length; q++) {
+    if (out[q].art === 'medien') { seg++; n = 0; continue; }
+    const z = out[q].t.split('\n').length; zeile = n + z - 1; n += z + out[q].lz;
+  }
+  e.springen = bl && bl.art === 'medien' ? { seg: seg - 1, bild: true } : { seg, zeile };
+  render();
+}
+function springenNachRender() {
+  const e = S.edit; const sp = e && e.springen; if (!sp) return; e.springen = null;
+  const felder = [...document.querySelectorAll('.ed-x')];
+  if (sp.bild) { const r = document.querySelectorAll('.edimgs, .audio')[0]; const f = felder[sp.seg]; const ziel = f && f.nextElementSibling || r; if (ziel) ziel.scrollIntoView({ block: 'center' }); return; }
+  const f = felder[sp.seg]; if (!f) return;
+  const zeilen = [...f.querySelectorAll('li, div')].filter(x => !x.querySelector('li, div'));
+  const el = zeilen[Math.max(0, sp.zeile)] || f;
+  f.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  el.scrollIntoView({ block: 'center' });
+}
+// Lange halten und ziehen: Block an eine andere Stelle. Eine gestrichelte Linie zeigt, wo er hinkommt.
+const BZ = { st: null, weg: false };
+function bloeckeGesten() {
+  document.querySelectorAll('.blk').forEach(blk => {
+    const k = +blk.dataset.b; let lang = null, sx = 0, sy = 0, phase = null;
+    const start = (x, y) => { sx = x; sy = y; phase = 'wartet'; lang = setTimeout(() => { lang = null; phase = 'gehalten'; blk.classList.add('gehalten'); taktil(); }, 450); };
+    const bewegen = (x, y, ev) => {
+      const weg = Math.hypot(x - sx, y - sy) > 8;
+      if (phase === 'wartet' && weg) { clearTimeout(lang); lang = null; phase = null; return; }
+      if (phase === 'gehalten' || phase === 'zieht') { if (ev.cancelable) ev.preventDefault(); if (weg && phase === 'gehalten') { phase = 'zieht'; blockZiehenStart(k, blk, sx, sy); } if (phase === 'zieht') blockZiehenBewegen(x, y); }
+    };
+    const ende = ev => { clearTimeout(lang); lang = null; blk.classList.remove('gehalten'); const ph = phase; phase = null;
+      if (ph === 'zieht') { if (ev.cancelable) ev.preventDefault(); blockZiehenEnde(true); } else if (ph === 'gehalten') { if (ev.cancelable) ev.preventDefault(); BZ.weg = true; setTimeout(() => { BZ.weg = false; }, 400); blockLangGehalten(k); } };
+    blk.addEventListener('touchstart', ev => { if (ev.touches.length === 1) start(ev.touches[0].clientX, ev.touches[0].clientY); }, { passive: true });
+    blk.addEventListener('touchmove', ev => bewegen(ev.touches[0].clientX, ev.touches[0].clientY, ev), { passive: false });
+    blk.addEventListener('touchend', ende);
+    blk.addEventListener('touchcancel', () => { clearTimeout(lang); phase = null; blk.classList.remove('gehalten'); if (BZ.st) blockZiehenEnde(false); });
+    blk.addEventListener('mousedown', ev => { if (ev.button) return; start(ev.clientX, ev.clientY);
+      const mm = e2 => bewegen(e2.clientX, e2.clientY, e2);
+      const mu = e2 => { removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); ende(e2); };
+      addEventListener('mousemove', mm); addEventListener('mouseup', mu); });
+    blk.addEventListener('contextmenu', ev => ev.preventDefault());
+    blk.addEventListener('selectstart', ev => ev.preventDefault());
+  });
+}
+// Wie bei Fotos: lange halten und loslassen = bearbeiten (Text: zurück zum Schreiben an dieser Stelle, Fotos: Foto bearbeiten)
+function blockLangGehalten(k) {
+  const e = S.edit; const bl = bloeckeVon(e)[k]; if (!bl) return;
+  if (bl.art === 'medien' && bl.js.some(j => j < e.bilder.length)) { e.blkSel = k; fotoOeffnen(bl.js.find(j => j < e.bilder.length)); return; }
+  blockBearbeiten(k);
+}
+function blockZiehenStart(k, blk, x, y) {
+  const r = blk.getBoundingClientRect();
+  const gh = blk.cloneNode(true); gh.className = 'blk blk-geist'; gh.style.width = r.width + 'px'; document.body.appendChild(gh);
+  const linie = document.createElement('div'); linie.className = 'zieh-linie'; linie.hidden = true; document.body.appendChild(linie);
+  blk.classList.add('zieht');
+  BZ.st = { k, blk, gh, linie, dx: x - r.left, dy: y - r.top, ziel: null };
+}
+function blockZiehenBewegen(x, y) {
+  const z = BZ.st; if (!z) return;
+  z.gh.style.transform = `translate(${x - z.dx}px, ${y - z.dy}px)`;
+  if (y < 80) scrollBy(0, -14); else if (y > innerHeight - 80) scrollBy(0, 14);
+  const alle = [...document.querySelectorAll('.blk:not(.blk-geist)')];
+  // Lücke finden: vor dem ersten Block, dessen Mitte unter dem Finger liegt
+  let ziel = alle.length;
+  for (let q = 0; q < alle.length; q++) { const r = alle[q].getBoundingClientRect(); if (y < r.top + r.height / 2) { ziel = q; break; } }
+  z.ziel = ziel;
+  if (ziel === z.k || ziel === z.k + 1) { z.linie.hidden = true; return; }
+  const ref = alle[Math.min(ziel, alle.length - 1)].getBoundingClientRect();
+  const top = ziel < alle.length ? ref.top - 6 : ref.bottom + 4;
+  z.linie.hidden = false; z.linie.style.cssText = `left:${ref.left}px;width:${ref.width}px;top:${top}px`;
+}
+function blockZiehenEnde(anwenden) {
+  const z = BZ.st; BZ.st = null; if (!z) return;
+  z.gh.remove(); z.linie.remove(); z.blk.classList.remove('zieht');
+  BZ.weg = true; setTimeout(() => { BZ.weg = false; }, 400);
+  if (!anwenden || z.ziel == null || z.ziel === z.k || z.ziel === z.k + 1) return;
+  blockVerschieben(z.k, z.ziel > z.k ? z.ziel - 1 : z.ziel);
+}
+document.addEventListener('click', ev => { if (BZ.weg && ev.target.closest && ev.target.closest('.blk')) { BZ.weg = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
 
 // ---------- Rückgängig ----------
 // Beim Bearbeiten: jeder Schritt (Tippen, Foto, Rubrik, Ton) lässt sich zurücknehmen.
@@ -1360,15 +1544,43 @@ function blobAnderswo(id, ausser) {
   for (const n of S.notes) { if (n.id === ausser) continue; for (const b of n.bilder || []) if (b.b === id || b.t === id || (b.o && b.o.b === id)) return true; }
   return false;
 }
+// Aufnahmezeit eines Fotos: aus den Kamera-Angaben im Bild (EXIF), sonst das Datum der Datei
+async function aufnahmeZeit(file) {
+  try {
+    const v = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (v.getUint16(0) !== 0xFFD8) throw 0;
+    let o = 2;
+    while (o + 4 < v.byteLength) {
+      const m = v.getUint16(o), len = v.getUint16(o + 2);
+      if (m === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+        const t = o + 10; const le = v.getUint16(t) === 0x4949;
+        const u16 = k => v.getUint16(k, le), u32 = k => v.getUint32(k, le);
+        const eintraege = ifd => { const n = u16(t + ifd); const r = {}; for (let i = 0; i < n; i++) { const e = t + ifd + 2 + i * 12; r[u16(e)] = e; } return r; };
+        const text = e => { let st = ''; const off = t + u32(e + 8); for (let i = 0; i < 19; i++) st += String.fromCharCode(v.getUint8(off + i)); return st; };
+        const i0 = eintraege(u32(t + 4)); let st = null;
+        if (i0[0x8769]) { const ex = eintraege(u32(i0[0x8769] + 8)); if (ex[0x9003]) st = text(ex[0x9003]); }
+        if (!st && i0[0x0132]) st = text(i0[0x0132]);
+        const m2 = st && st.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);
+        if (m2) return new Date(+m2[1], m2[2] - 1, +m2[3], +m2[4], +m2[5], +m2[6]).getTime();
+        break;
+      }
+      if (m === 0xFFDA) break;
+      o += 2 + len;
+    }
+  } catch (e) { }
+  return file.lastModified || 0;
+}
+// Mehrere Fotos auf einmal (Wunsch Lisa): vom ältesten zum neusten einfügen
 async function fotosLesen(files) {
   const out = [];
-  for (const file of files) {
+  for (const [k, file] of [...files].entries()) {
     try {
-      const h = await fingerabdruck(file);
+      const h = await fingerabdruck(file); const zeit = await aufnahmeZeit(file);
       const full = await verkleinern(file, 1600, .84), th = await verkleinern(file, 360, .8);
-      out.push({ neu: true, full, th, url: URL.createObjectURL(th), datei: file, h });
+      out.push({ neu: true, full, th, url: URL.createObjectURL(th), datei: file, h, _z: zeit, _k: k });
     } catch (err) { /* Bild nicht lesbar */ }
   }
+  out.sort((a, b) => a._z - b._z || a._k - b._k); out.forEach(b => { delete b._z; delete b._k; });
   return out;
 }
 document.addEventListener('change', async ev => {
@@ -1452,8 +1664,16 @@ async function textErkennen(bilder) {
   if (S.edit === e) ocrZeigen();
 }
 function ocrHtml() {
-  const o = S.edit && S.edit.ocr; if (!o) return '<div id="ocrbox"></div>';
+  const e = S.edit; const o = e && e.ocr;
+  // Welche Bilder lesen? (Wunsch Lisa) Antippen wählt aus, dann «Text erkennen».
   let h = '';
+  if (e && e.ocrWahl) {
+    const w = e.ocrWahl;
+    h += `<div class="ocrwahl"><span class="k">Text erkennen auf welchen Bildern?</span>
+      <div class="ow-bilder">${e.bilder.map((b, i) => `<button class="ow${w.includes(i) ? ' on' : ''}" data-act="ocrw" data-i="${i}" aria-pressed="${w.includes(i)}"><img src="${esc(b.url || bildUrl(b, false))}" alt="">${w.includes(i) ? `<span class="ow-ok">${ic('ok')}</span>` : ''}</button>`).join('')}</div>
+      <div class="ocr-b"><button data-act="ocrwlos"${w.length ? '' : ' disabled'}>Text erkennen${w.length ? ' (' + w.length + ')' : ''}</button><button data-act="ocrwalle">${w.length === e.bilder.length ? 'Keine' : 'Alle'}</button><button data-act="ocrwweg">Abbrechen</button></div></div>`;
+  }
+  if (!o) return `<div id="ocrbox">${h}</div>`;
   if (o.laeuft) {
     const gesamt = o.fertig + o.warte.length;
     h += `<div class="sugline">${o.phase === 'laedt' ? 'Texterkennung wird geladen …' : `Text wird erkannt … Bild ${Math.min(o.fertig + 1, gesamt)} von ${gesamt}`}</div>`;
@@ -1683,8 +1903,8 @@ const ANLEITUNG = () => [
     <p class="p anl">${I('ok')} übernimmt den Vorschlag, ${I('x')} lehnt ihn ab. Abgelehnte Schlagwörter schlägt die App bei dieser Notiz nicht mehr vor.</p>
     <p class="p anl">Unter «Passt dazu» zeigt die App Notizen mit gemeinsamen Schlagwörtern oder Wörtern.</p>`],
   ['Fotos und Text erkennen', `<p class="p anl">Beim Bearbeiten tippst du ein Foto an, um es ${I('crop')} zuzuschneiden, ${I('rot')} zu drehen oder schwarze Ränder zu entfernen. Das Original bleibt erhalten.</p>
-    <p class="p anl">Grösse: ein Foto mit zwei Fingern auseinander- oder zusammenziehen. Es gibt drei Grössen: ein Drittel, die Hälfte oder die ganze Breite. Für die Lage hältst du ein Foto lange und ziehst es in seiner Reihe an die linke, mittlere oder rechte Hilfslinie.</p>
-    <p class="p anl">Verschieben: ein Foto lange halten und zwischen zwei Absätze ziehen. Hältst du es an ein anderes Foto, leuchtet dessen Kante auf. Lässt du los, reiht es sich dort an und bekommt dieselbe Grösse.</p>
+    <p class="p anl">Grösse: ein Foto zweimal antippen macht es einen Schritt grösser, nach «ganz» kommt wieder «ein Drittel». Es gibt drei Grössen: ein Drittel, die Hälfte oder die ganze Breite. Mit zwei Fingern geht es auch. Für die Lage hältst du ein Foto lange und ziehst es in seiner Reihe an die linke, mittlere oder rechte Hilfslinie.</p>
+    <p class="p anl">Bearbeiten: ein Foto lange halten und loslassen öffnet Zuschneiden und Drehen. Verschieben: lange halten und gleich weiterziehen, zum Beispiel zwischen zwei Absätze. Hältst du es an ein anderes Foto, leuchtet dessen Kante auf. Lässt du los, reiht es sich dort an und bekommt dieselbe Grösse.</p>
     <p class="p anl">${I('txt')} «Text erkennen» liest Text auf Fotos, z.B. Begleittexte in Ausstellungen. Das passiert nur auf diesem Gerät. Übernimmst du den Text, bleibt er als «Abschrift» bei seinem Bild: in der Notiz unter dem Foto, im Druck daneben. Auch die Suche findet ihn.</p>`],
   ['Finden', `<p class="p anl">${I('search')} sucht in Titel, Text und Schlagwörtern. Im ${I('filter')} Filter wählst du Rubriken, Schlagwörter, «Mit Fotos», «Mit Ton» oder Jahre, und dort stellst du auch die Reihenfolge ein. Aktive Filter stehen als Blasen oben:</p>
     ${bsp(`<span class="chips"><span class="bub">Film ${ic('x', 'xs')}</span><span class="bub">Regen ${ic('x', 'xs')}</span></span>`)}
@@ -2013,9 +2233,76 @@ async function fotoOeffnen(i) {
   if (b.o && b.o.b && !S.urls.get(b.o.b)) { const r = await DB.get('blobs', b.o.b); if (r) { S.urls.set(b.o.b, URL.createObjectURL(r.blob)); img.src = S.urls.get(b.o.b); } }
   await img.decode().catch(() => { });
   const e = b.e || { rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 } };
-  S.foto = { i, img, rot: e.rot, crop: Object.assign({}, e.crop) };
+  S.foto = { i, img, rot: e.rot, crop: Object.assign({}, e.crop), ecken: e.ecken ? e.ecken.map(q => q.slice()) : null, modus: 'crop' };
   render();
 }
+// Gerade ziehen (Perspektive): vier Punkte an die Ecken von Blatt, Schild oder Bild ziehen,
+// die App rechnet diesen Bereich zu einem geraden Rechteck. Reihenfolge: oben links, oben rechts, unten rechts, unten links.
+function viereckAbbildung(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  let g = 0, h = 0;
+  if (Math.abs(dx3) > 1e-9 || Math.abs(dy3) > 1e-9) { const det = dx1 * dy2 - dx2 * dy1; g = (dx3 * dy2 - dx2 * dy3) / det; h = (dx1 * dy3 - dx3 * dy1) / det; }
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3, f = y0;
+  return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + c) / w, (d * u + e * v + f) / w]; };
+}
+function entzerren(src, ecken, max) {
+  const W = src.width, H = src.height; const q = ecken.map(([x, y]) => [x * W, y * H]);
+  const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let ow = (len(q[0], q[1]) + len(q[3], q[2])) / 2, oh = (len(q[0], q[3]) + len(q[1], q[2])) / 2;
+  const f = Math.min(1, (max || 3000) / Math.max(ow, oh)); ow = Math.max(1, Math.round(ow * f)); oh = Math.max(1, Math.round(oh * f));
+  const sd = src.getContext('2d').getImageData(0, 0, W, H).data;
+  const out = document.createElement('canvas'); out.width = ow; out.height = oh;
+  const og = out.getContext('2d'); const od = og.createImageData(ow, oh); const o = od.data;
+  const m = viereckAbbildung(q);
+  for (let y = 0; y < oh; y++) {
+    const v = (y + .5) / oh;
+    for (let x = 0; x < ow; x++) {
+      let [sx, sy] = m((x + .5) / ow, v); sx -= .5; sy -= .5;
+      const x0 = Math.max(0, Math.min(W - 1, Math.floor(sx))), y0 = Math.max(0, Math.min(H - 1, Math.floor(sy)));
+      const x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1); const fx = Math.max(0, Math.min(1, sx - x0)), fy = Math.max(0, Math.min(1, sy - y0));
+      const k00 = (y0 * W + x0) * 4, k10 = (y0 * W + x1) * 4, k01 = (y1 * W + x0) * 4, k11 = (y1 * W + x1) * 4, k = (y * ow + x) * 4;
+      for (let c = 0; c < 3; c++) o[k + c] = (sd[k00 + c] * (1 - fx) + sd[k10 + c] * fx) * (1 - fy) + (sd[k01 + c] * (1 - fx) + sd[k11 + c] * fx) * fy;
+      o[k + 3] = 255;
+    }
+  }
+  og.putImageData(od, 0, 0); return out;
+}
+// Automatisch: die grösste helle (oder dunkle) Fläche suchen, z.B. ein Blatt auf dem Tisch, und ihre vier Ecken nehmen.
+function eckenFinden(img, rot) {
+  const c = gedreht(img, rot, 320); const W = c.width, H = c.height; const d = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const g = new Uint8Array(W * H); const hist = new Array(256).fill(0);
+  for (let i = 0; i < W * H; i++) { const v = Math.round(d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11); g[i] = v; hist[v]++; }
+  // Schwelle zwischen hell und dunkel (Otsu)
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, schwelle = 128;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = W * H - wB; if (!wF) break; sB += t * hist[t];
+    const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; schwelle = t; } }
+  const versuch = hell => {
+    const seen = new Uint8Array(W * H); let grosse = null; const st = new Int32Array(W * H);
+    for (let s0 = 0; s0 < W * H; s0++) {
+      if (seen[s0] || (g[s0] > schwelle) !== hell) continue;
+      let n = 0, top = 0; st[top++] = s0; seen[s0] = 1; const px = [];
+      while (top) { const i = st[--top]; px.push(i); n++; const x = i % W, y = (i - x) / W;
+        for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1])
+          if (j >= 0 && !seen[j] && (g[j] > schwelle) === hell) { seen[j] = 1; st[top++] = j; } }
+      if (!grosse || n > grosse.length) grosse = px;
+    }
+    if (!grosse || grosse.length < W * H * .08 || grosse.length > W * H * .92) return null;
+    let tl, tr, br, bl, a = Infinity, b = -Infinity, cc = -Infinity, dd = Infinity;
+    for (const i of grosse) { const x = i % W, y = (i - x) / W;
+      if (x + y < a) { a = x + y; tl = [x, y]; } if (x + y > cc) { cc = x + y; br = [x, y]; }
+      if (x - y > b) { b = x - y; tr = [x, y]; } if (x - y < dd) { dd = x - y; bl = [x, y]; } }
+    const q = [tl, tr, br, bl].map(([x, y]) => [(x + .5) / W, (y + .5) / H]);
+    // Fläche des Vierecks muss zur gefundenen Fläche passen, sonst ist es keine rechteckige Sache
+    let fl = 0; for (let k = 0; k < 4; k++) { const [x1, y1] = q[k], [x2, y2] = q[(k + 1) % 4]; fl += x1 * y2 - x2 * y1; }
+    fl = Math.abs(fl) / 2; const anteil = grosse.length / (W * H);
+    return fl > 0 && anteil / fl > .8 && anteil / fl < 1.15 ? q : null;
+  };
+  return versuch(true) || versuch(false);
+}
+// Das Bild, das man zuschneidet: gedreht und, falls gerade gezogen, entzerrt
+function fotoQuelle(f, max) { const c = gedreht(f.img, f.rot, max); return f.ecken ? entzerren(c, f.ecken, max || 3000) : c; }
 function gedreht(img, rot, max) {
   const c = document.createElement('canvas');
   const sw = img.naturalWidth, sh = img.naturalHeight;
@@ -2051,19 +2338,25 @@ function fotoHtml() {
   const f = S.foto; if (!f) return '';
   return `<div class="fe">
     <header class="top"><button class="txtbtn" data-act="feab">Abbrechen</button><span class="ttl">Foto bearbeiten</span><button class="txtbtn b" data-act="feok">Fertig</button></header>
-    <div class="fe-stage" id="festage"><canvas id="fecv"></canvas><div class="fe-crop" id="fecrop">
-      <i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
-    <div class="fe-tools">
+    <div class="fe-stage" id="festage"><canvas id="fecv"></canvas>${f.modus === 'gerade'
+      ? `<svg class="fe-viereck" id="fequad"><polygon points=""></polygon></svg>${[0, 1, 2, 3].map(k => `<i class="fe-pt" data-k="${k}"></i>`).join('')}`
+      : `<div class="fe-crop" id="fecrop"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div>`}</div>
+    <div class="fe-tools">${f.modus === 'gerade' ? `
+      <button class="btn sm inv" data-act="fegeradeok">${ic('ok')}Gerade rechnen</button>
+      <button class="btn sm inv" data-act="fegeradeauto">Automatisch</button>
+      <button class="btn sm inv" data-act="fegeradeweg">Nicht gerade</button>` : `
       <button class="btn sm inv" data-act="ferot">${ic('rot')}Drehen</button>
+      <button class="btn sm inv" data-act="fegerade">${ic('crop')}Gerade ziehen</button>
       <button class="btn sm inv" data-act="feauto">${ic('crop')}Ränder entfernen</button>
-      <button class="btn sm inv" data-act="fereset">Zurücksetzen</button>
+      <button class="btn sm inv" data-act="fereset">Zurücksetzen</button>`}
     </div>
-    <p class="rmsg">${f.fehler ? esc(f.fehler) : 'Ecken ziehen zum Zuschneiden. Das Original bleibt erhalten.'}</p>
+    <p class="rmsg">${f.fehler ? esc(f.fehler) : f.modus === 'gerade' && f.hinweis ? esc(f.hinweis) : f.modus === 'gerade' ? 'Ziehe die vier Punkte an die Ecken von Blatt, Schild oder Bild. Die App rechnet es gerade, wie frontal fotografiert. Das Original bleibt erhalten.' : 'Ecken ziehen zum Zuschneiden. Das Original bleibt erhalten.'}</p>
   </div>`;
 }
 function fotoBinden() {
   const f = S.foto, stage = $('#festage'), cv = $('#fecv'), box = $('#fecrop'); if (!stage) return;
-  const src = gedreht(f.img, f.rot, 1200);
+  if (f.modus === 'gerade') { fotoGeradeBinden(); return; }
+  const src = fotoQuelle(f, 1200);
   const sc = Math.min((stage.clientWidth - 32) / src.width, (stage.clientHeight - 32) / src.height);
   cv.width = src.width; cv.height = src.height;
   cv.style.width = src.width * sc + 'px'; cv.style.height = src.height * sc + 'px';
@@ -2093,19 +2386,46 @@ function fotoBinden() {
   };
   box.onpointerup = box.onpointercancel = () => { drag = null; };
 }
+function fotoGeradeBinden() {
+  const f = S.foto, stage = $('#festage'), cv = $('#fecv'), svg = $('#fequad'), pts = [...document.querySelectorAll('.fe-pt')];
+  const src = gedreht(f.img, f.rot, 1200);
+  const sc = Math.min((stage.clientWidth - 48) / src.width, (stage.clientHeight - 48) / src.height);
+  cv.width = src.width; cv.height = src.height;
+  cv.style.width = src.width * sc + 'px'; cv.style.height = src.height * sc + 'px';
+  cv.getContext('2d').drawImage(src, 0, 0);
+  const W = src.width * sc, H = src.height * sc, ox = (stage.clientWidth - W) / 2, oy = (stage.clientHeight - H) / 2;
+  svg.setAttribute('width', stage.clientWidth); svg.setAttribute('height', stage.clientHeight);
+  const zeichne = () => {
+    svg.querySelector('polygon').setAttribute('points', f.ecken.map(([x, y]) => `${ox + x * W},${oy + y * H}`).join(' '));
+    pts.forEach((p, k) => { p.style.left = ox + f.ecken[k][0] * W + 'px'; p.style.top = oy + f.ecken[k][1] * H + 'px'; });
+  };
+  zeichne();
+  pts.forEach((p, k) => {
+    let d = null;
+    p.onpointerdown = ev => { ev.preventDefault(); p.setPointerCapture(ev.pointerId); d = { x: ev.clientX, y: ev.clientY, e: f.ecken[k].slice() }; p.classList.add('an'); };
+    p.onpointermove = ev => {
+      if (!d) return;
+      f.ecken[k] = [Math.max(0, Math.min(1, d.e[0] + (ev.clientX - d.x) / W)), Math.max(0, Math.min(1, d.e[1] + (ev.clientY - d.y) / H))];
+      zeichne();
+    };
+    p.onpointerup = p.onpointercancel = () => { d = null; p.classList.remove('an'); };
+  });
+}
 async function fotoSpeichern() {
   try { await fotoSpeichernInnen(); }
   catch (e) { S.foto.fehler = 'Dieses Bild lässt sich hier nicht speichern. Bitte die Seite neu laden und nochmals versuchen.'; render(); }
 }
 async function fotoSpeichernInnen() {
   const f = S.foto; const b = S.edit.bilder[f.i];
-  const src = gedreht(f.img, f.rot, 0); const c = f.crop;
+  if (f.modus === 'gerade') { f.modus = 'crop'; f.crop = { x: 0, y: 0, w: 1, h: 1 }; }
+  const src = fotoQuelle(f, 0); const c = f.crop;
   const out = document.createElement('canvas');
   out.width = Math.round(c.w * src.width); out.height = Math.round(c.h * src.height);
   out.getContext('2d').drawImage(src, c.x * src.width, c.y * src.height, out.width, out.height, 0, 0, out.width, out.height);
   const full = await new Promise(r => out.toBlob(r, 'image/jpeg', .86));
   const th = await verkleinern(full, 360, .8);
   const neu = { neu: true, full, th, url: URL.createObjectURL(th), e: { rot: f.rot, crop: f.crop }, p: b.p };
+  if (f.ecken) neu.e.ecken = f.ecken;
   if (b.u) neu.u = b.u; if (b.x) neu.x = b.x; if (b.tb) neu.tb = true;
   if (b.orig) neu.orig = b.orig;
   else if (b.o) neu.o = b.o;
@@ -2280,6 +2600,11 @@ document.addEventListener('click', async ev => {
     case 'save': await editSpeichern(); break;
     case 'erub': merken(); S.edit.rubrik = v || null; S.edit.manuell = true; render(); break;
     case 'eundo': editRueckgaengig(); break;
+    case 'eblk': S.edit.bloecke = !S.edit.bloecke; S.edit.blkSel = null; if (document.activeElement) document.activeElement.blur(); scrollTo(0, 0); render(); break;
+    case 'bsel': { const k = +el.dataset.b; S.edit.blkSel = S.edit.blkSel === k ? null : k; render(); break; }
+    case 'bbearb': blockBearbeiten(+el.dataset.b); break;
+    case 'bschieb': { const k = +el.dataset.b; blockVerschieben(k, k + +el.dataset.v); break; }
+    case 'bweg': blockLoeschen(+el.dataset.b); break;
     case 'nundo': notizRueckgaengig(); break;
     case 'gundo': loeschenRueckgaengig(); break;
     case 'erubneu': S.newRub = true; render(); break;
@@ -2312,12 +2637,23 @@ document.addEventListener('click', async ev => {
     case 'play': { const e2 = !!el.dataset.e; const liste = e2 ? S.edit.audio : n.audio; abspielen(liste, +el.dataset.i, (e2 ? 'e' : 'n') + el.dataset.i); break; }
     case 'audiorm': merken(); S.edit.audio.splice(+el.dataset.i, 1); render(); break;
     case 'fotoedit': fotoOeffnen(+el.dataset.i); break;
-    case 'ocrall': textErkennen(S.edit.bilder); break;
+    case 'ocrall': if (S.edit.bilder.length === 1) textErkennen(S.edit.bilder); else { S.edit.ocrWahl = S.edit.ocrWahl ? null : []; ocrZeigen(); } break;
+    case 'ocrw': { const w = S.edit.ocrWahl; const i = +el.dataset.i; const k = w.indexOf(i); if (k < 0) w.push(i); else w.splice(k, 1); ocrZeigen(); break; }
+    case 'ocrwalle': { const e = S.edit; e.ocrWahl = e.ocrWahl.length === e.bilder.length ? [] : e.bilder.map((b, i) => i); ocrZeigen(); break; }
+    case 'ocrwlos': { const e = S.edit; const w = e.ocrWahl.slice().sort((a, b) => a - b); e.ocrWahl = null; if (w.length) textErkennen(w.map(i => e.bilder[i]).filter(Boolean)); else ocrZeigen(); break; }
+    case 'ocrwweg': S.edit.ocrWahl = null; ocrZeigen(); break;
     case 'ocrnimm': ocrUebernehmen(el.dataset.k); break;
     case 'ocrweg': ocrWeg(el.dataset.k); break;
-    case 'ferot': S.foto.rot = (S.foto.rot + 90) % 360; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;
+    case 'ferot': S.foto.rot = (S.foto.rot + 90) % 360; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; S.foto.ecken = null; render(); break;
+    case 'fegerade': case 'fegeradeauto': { const f = S.foto; f.fehler = ''; f.hinweis = '';
+      if (!f.ecken || a === 'fegeradeauto') { let q = null; try { q = eckenFinden(f.img, f.rot); } catch (e) { }
+        if (q) { f.ecken = q; f.hinweis = 'Ecken automatisch gefunden. Stimmt etwas nicht, zieh die Punkte an die richtige Stelle.'; }
+        else { if (!f.ecken) f.ecken = [[.1, .1], [.9, .1], [.9, .9], [.1, .9]]; f.hinweis = 'Die App hat keine Ecken gefunden. Bitte zieh die vier Punkte selbst an die Ecken.'; } }
+      f.modus = 'gerade'; render(); break; }
+    case 'fegeradeok': S.foto.modus = 'crop'; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;
+    case 'fegeradeweg': S.foto.ecken = null; S.foto.modus = 'crop'; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;
     case 'feauto': try { S.foto.crop = raenderFinden(S.foto.img, S.foto.rot); } catch (e) { S.foto.fehler = 'Die Ränder lassen sich bei diesem Bild nicht automatisch finden. Bitte die Ecken ziehen.'; } render(); break;
-    case 'fereset': S.foto.rot = 0; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); break;
+    case 'fereset': S.foto.rot = 0; S.foto.crop = { x: 0, y: 0, w: 1, h: 1 }; S.foto.ecken = null; S.foto.modus = 'crop'; render(); break;
     case 'feab': S.foto = null; render(); break;
     case 'feok': fotoSpeichern(); break;
   }

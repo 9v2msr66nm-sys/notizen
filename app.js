@@ -49,6 +49,7 @@ const ic = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden=
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const fmtTag = d => new Date(d).toLocaleDateString('de-CH', { day: 'numeric', month: 'long', year: 'numeric' });
+const fmtKurz = d => { const x = new Date(d), z = v => String(v).padStart(2, '0'); return `${z(x.getDate())}.${z(x.getMonth() + 1)}.${z(x.getFullYear() % 100)}`; };
 const fmtMonat = d => new Date(d).toLocaleDateString('de-CH', { month: 'long', year: 'numeric' });
 const $ = s => document.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -89,7 +90,7 @@ const S = {
   q: '', rub: null, limit: 80, homeScroll: 0,
   sheet: null, edit: null, lb: null, tagInput: false, newRub: false, delConfirm: false,
   print: Object.assign({ fmt: 'A4', schrift: 'klein', bild: 'klein', np: false }, JSON.parse(localStorage.getItem('druck') || '{}')),
-  look: Object.assign({ theme: 'auto', ansicht: 'liste', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
+  look: Object.assign({ theme: 'auto', ansicht: 'liste', erinnern: 'an', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
   filter: { rubriken: [], tags: [], mit: [], jahre: [] }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
   urls: new Map(), lastSearchMs: null, speicherHinweis: '', rec: null, foto: null, player: null, notizUndo: null, geloescht: null,
 };
@@ -344,6 +345,8 @@ function viewHome() {
         <button class="ib" data-act="go" data-h="#/einstellungen" aria-label="Einstellungen">${ic('settings')}</button>
       </span></header>
     ${S.speicherHinweis ? `<p class="small hint">${esc(S.speicherHinweis)}</p>` : ''}
+    ${(() => { const t = sicherungFaellig(); return t === false ? '' : `<div class="erinn"><p class="p">${t === null ? 'Du hast deine Notizen noch nie gesichert.' : `Deine letzte Sicherung ist ${t} Tage alt.`}</p>
+      <div class="chips"><button class="btn sm pri" data-act="sichjetzt">Jetzt sichern</button><button class="btn sm" data-act="sichspaeter">Später</button></div></div>`; })()}
     ${S.sucheOffen || S.q ? `<div class="srch"><input id="q" type="search" placeholder="Titel, Text, Schlagwort …" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"><button class="txtbtn" data-act="suchezu">Abbrechen</button></div>` : ''}
     ${nf ? `<div class="bubs">${bub.map((x, i) => `<button class="bub" data-act="fweg" data-i="${i}" aria-label="Filter ${esc(x.label)} entfernen">${esc(x.label)} ${ic('x', 'xs')}</button>`).join('')}</div>` : ''}
     ${eineRubrik ? `<div class="rhead"><span class="k" style="margin:0">Rubrik ${esc(eineRubrik)}</span>
@@ -354,7 +357,7 @@ function viewHome() {
   <div class="dock">
     <label class="dk">${ic('cam')}Foto<input type="file" accept="image/*" capture="environment" data-neu="foto"></label>
     <button class="dk mic" data-act="rec" data-v="neu" aria-label="Sprechen">${ic('mic')}</button>
-    <label class="dk">${ic('pics')}Bilder<input type="file" accept="image/*" multiple data-neu="bilder"></label>
+    <label class="dk">${ic('pics')}Upload<input type="file" accept="image/*" multiple data-neu="bilder"></label>
   </div>`;
 }
 
@@ -441,13 +444,12 @@ function viewEinstellungen(teil) {
       <span class="ttl">Einstellungen</span><span class="ib"></span></header>
     <div class="k">Erscheinungsbild</div>
     ${seg('theme', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']])}
-    <div class="k">Ansicht</div>
-    ${seg('ansicht', [['liste', 'Liste'], ['bilder', 'Bilder']])}
     <div class="k mt">Ordnung</div>
     <button class="row" data-act="go" data-h="#/einstellungen/rubriken"><span>Rubriken verwalten</span>${ic('chevR', 'sm')}</button>
     <button class="row" data-act="go" data-h="#/einstellungen/schlagwoerter"><span>Schlagwörter verwalten</span>${ic('chevR', 'sm')}</button>
     <div class="k mt">Importieren</div>
-    <label class="row"><span class="rowt"><span>Aus Apple Notizen importieren</span><span class="small">Markdown- oder Text-Dateien, oder die Export-Datei vom Mac</span></span>${ic('chevR', 'sm')}<input type="file" multiple accept=".md,.markdown,.txt,.json,text/plain,text/markdown,application/json" data-import="1"></label>
+    <label class="row"><span class="rowt"><span>Aus Apple Notizen importieren</span><span class="small">Markdown-Dateien mit ihren Bildern, eine ZIP-Datei vom Export-Ordner oder die Export-Datei vom Mac</span></span>${ic('chevR', 'sm')}<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1"></label>
+    ${sicherungHtml()}
     <div class="k mt">Testen</div>
     <button class="row" data-act="testneu"><span class="rowt"><span>1000 Test-Notizen erzeugen</span><span class="small">erfunden, zum Prüfen der Geschwindigkeit</span></span></button>
     ${test ? `<button class="row" data-act="testweg"><span>Test-Notizen entfernen</span><span class="small">${test}</span></button>` : ''}
@@ -531,14 +533,13 @@ function listeRendern() {
   const el = $('#list'); if (!el) return;
   const arr = treffer();
   const so = S.look.sort;
-  const zahl = arr.length === 1 ? '1 Notiz' : `${arr.length} Notizen`;
-  const rechts = S.lastSearchMs != null ? `in ${S.lastSearchMs < 1 ? 'weniger als 1' : Math.round(S.lastSearchMs)} ms gefunden`
-    : `${(SORTS.find(x => x[0] === so.by) || SORTS[0])[1]} ${so.dir === 'desc' ? '↓' : '↑'}`;
-  let html = `<div class="k cnt"><span>${zahl}</span><button data-act="go" data-h="#/filter">${rechts}</button></div>`;
   const filterAktiv = S.q || blasen().length;
+  // Anzahl nur, wenn ein Filter oder eine Suche aktiv ist. Sortieren gibt es nur noch in der Filter-Seite.
+  const zahl = arr.length === 1 ? '1 Notiz' : `${arr.length} Notizen`;
+  let html = filterAktiv && arr.length ? `<div class="k cnt"><span>${zahl}</span></div>` : '';
   if (!arr.length) {
     html += filterAktiv ? `<p class="empty">Nichts gefunden.</p>${blasen().length ? '<p style="text-align:center"><button class="btn sm" data-act="freset">Filter zurücksetzen</button></p>' : ''}`
-      : `<p class="empty">Noch keine Notizen.<br><br>Unten sprechen, fotografieren oder Bilder wählen.<br>Oben + zum Schreiben.</p>`;
+      : `<p class="empty">Noch keine Notizen.<br><br>Unten sprechen, fotografieren oder Upload wählen.<br>Oben + zum Schreiben.</p>`;
     el.innerHTML = html; return;
   }
   if (S.look.ansicht === 'bilder') {
@@ -558,7 +559,7 @@ function listeRendern() {
       const ex = (n.text || '').replace(/\s+/g, ' ').trim();
       html += `<button class="nit" data-act="go" data-h="#/n/${encodeURIComponent(n.id)}">${thumb(n)}
         <span class="nit-t"><b>${esc(anzeigeTitel(n))}</b>${ex ? `<span class="ex">${esc(ex)}</span>` : ''}
-        <span class="meta">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtTag(n.created))}${n.bilder && n.bilder.length ? ` · ${n.bilder.length} ${n.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}</span></span></button>`;
+        <span class="meta">${n.rubrik ? esc(n.rubrik) + ' · ' : ''}${esc(fmtKurz(n.created))}${n.bilder && n.bilder.length ? ` · ${n.bilder.length} ${n.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}</span></span></button>`;
     }
     if (arr.length > S.limit) html += `<div class="more" id="more"></div>`;
   }
@@ -618,7 +619,7 @@ function viewEdit(id) {
     <div class="tools">
       <button class="btn sm" data-act="rec" data-v="diktat">${ic('mic')}Sprechen</button>
       <label class="btn sm">${ic('cam')}Foto<input type="file" accept="image/*" capture="environment" class="efile"></label>
-      <label class="btn sm">${ic('pics')}Bilder<input type="file" accept="image/*" multiple class="efile"></label>
+      <label class="btn sm">${ic('pics')}Upload<input type="file" accept="image/*" multiple class="efile"></label>
       ${e.bilder.length ? `<button class="btn sm" data-act="ocrall">${ic('txt')}Text erkennen</button>` : ''}
     </div>
     ${e.audio.length ? `<div class="k mt">Tonaufnahmen</div>${audioHtml(e.audio, true)}` : ''}
@@ -875,23 +876,73 @@ function htmlZuNotiz(e) {
   return { titel, text, erstellt: Date.parse(e.erstellt) || Date.now(), geaendert: Date.parse(e.geaendert) || Date.parse(e.erstellt) || Date.now(), ordner: e.ordner || '', bilder };
 }
 const importSchluessel = (titel, datum) => norm(titel) + '|' + new Date(datum).toISOString().slice(0, 10);
+const IST_BILD = /\.(jpe?g|png|heic|heif|gif|webp|tiff?)$/i;
+const IST_TEXT = /\.(md|markdown|txt)$/i;
+const dateiName = p => { const n = String(p).split(/[\\/]/).pop() || ''; try { return decodeURIComponent(n); } catch (e) { return n; } };
+// ZIP-Datei auf dem Gerät auspacken (iPhone: Ordner in «Dateien» lange drücken → Komprimieren)
+async function zipAuspacken(f) {
+  const buf = new Uint8Array(await f.arrayBuffer()), dv = new DataView(buf.buffer);
+  let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('keine ZIP-Datei');
+  let o = dv.getUint32(e + 16, true); const anzahl = dv.getUint16(e + 10, true), aus = [];
+  for (let i = 0; i < anzahl; i++) {
+    if (dv.getUint32(o, true) !== 0x02014b50) break;
+    const art = dv.getUint16(o + 10, true), gr = dv.getUint32(o + 20, true), nl = dv.getUint16(o + 28, true),
+      xl = dv.getUint16(o + 30, true), kl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(o + 46, o + 46 + nl)); o += 46 + nl + xl + kl;
+    if (name.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    const roh = buf.subarray(start, start + gr);
+    let blob;
+    if (art === 0) blob = new Blob([roh]);
+    else if (art === 8) blob = await new Response(new Blob([roh]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    else continue;
+    aus.push(new File([blob], dateiName(name), { lastModified: f.lastModified }));
+  }
+  return aus;
+}
+// Dateien sammeln: Man kann mehrmals Dateien hinzufügen, bevor man importiert.
 async function importLesen(files) {
-  const liste = []; let fehler = 0;
+  if (!S.import || S.import.erledigt) S.import = { md: [], json: [], bilder: new Map(), fehler: 0 };
+  if (S.import.laeuft) return;
+  await importDateienRein(files);
+  importAuswerten();
+  if (S.route !== '#/einstellungen/import') geh('#/einstellungen/import'); else { S.keinScroll = true; render(); }
+}
+async function importDateienRein(files) {
+  const I = S.import;
   for (const f of files) {
     try {
+      if (/\.zip$/i.test(f.name) || f.type === 'application/zip') { await importDateienRein(await zipAuspacken(f)); continue; }
+      if (IST_BILD.test(f.name) || /^image\//.test(f.type)) { I.bilder.set(dateiName(f.name).toLowerCase(), f); continue; }
+      if (/(^|\/)\./.test(f.webkitRelativePath || f.name)) continue;
       const txt = await f.text();
-      if (/\.json$/i.test(f.name) || f.type === 'application/json') {
-        const d = JSON.parse(txt);
-        for (const e of (d.notizen || d.notes || [])) liste.push(htmlZuNotiz(e));
-      } else liste.push(mdZuNotiz(txt, f.name, f.lastModified || Date.now()));
-    } catch (e) { fehler++; }
+      if (/\.json$/i.test(f.name) || f.type === 'application/json') I.json.push(...htmlListe(JSON.parse(txt)));
+      else if (IST_TEXT.test(f.name) || /^text\//.test(f.type)) I.md.push({ txt, name: f.name, datum: f.lastModified || Date.now() });
+    } catch (e) { I.fehler++; }
   }
-  const vorhanden = new Set(S.notes.map(n => importSchluessel(n.title, n.created)));
-  const neu = [], doppelt = [];
-  for (const x of liste) { const k = importSchluessel(x.titel, x.erstellt); (vorhanden.has(k) ? doppelt : neu).push(x); vorhanden.add(k); }
-  S.import = { neu, doppelt: doppelt.length, fehler, laeuft: false, fertig: 0 };
-  geh('#/einstellungen/import');
 }
+const htmlListe = d => (d.notizen || d.notes || []).map(htmlZuNotiz);
+// Bilder, auf die eine Markdown-Datei zeigt, kommen zu dieser Notiz.
+function importAuswerten() {
+  const I = S.import, benutzt = new Set(), liste = [];
+  for (const m of I.md) {
+    const x = mdZuNotiz(m.txt, m.name, m.datum);
+    const refs = [...m.txt.matchAll(/!\[[^\]]*\]\(<?([^)>]+?)>?(?:\s+"[^"]*")?\)|<img[^>]+src="([^"]+)"/g)].map(r => dateiName(r[1] || r[2]).toLowerCase());
+    for (const r of refs) { const b = I.bilder.get(r); if (b && !x.bilder.includes(b)) { x.bilder.push(b); benutzt.add(r); } }
+    liste.push(x);
+  }
+  // Nur eine Notiz gewählt: alle Bilder gehören zu ihr
+  if (I.md.length === 1 && !I.json.length) for (const [k, b] of I.bilder) if (!benutzt.has(k)) { liste[0].bilder.push(b); benutzt.add(k); }
+  liste.push(...I.json);
+  const vorhanden = new Set(S.notes.map(n => importSchluessel(n.title, n.created)));
+  I.neu = []; I.doppelt = 0;
+  for (const x of liste) { const k = importSchluessel(x.titel, x.erstellt); if (vorhanden.has(k)) I.doppelt++; else I.neu.push(x); vorhanden.add(k); }
+  I.ohneNotiz = I.bilder.size - benutzt.size;
+  I.fertig = 0; I.laeuft = false;
+}
+const istIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+const IMPORT_ACCEPT = '.md,.markdown,.txt,.json,.zip,text/plain,text/markdown,application/json,application/zip,image/*';
 function viewImport() {
   const I = S.import;
   const kopf = `<header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
@@ -900,16 +951,23 @@ function viewImport() {
   if (I.erledigt) return `<div class="view">${kopf}<p class="p">${I.erledigt} ${I.erledigt === 1 ? 'Notiz' : 'Notizen'} importiert.</p>
     <button class="btn pri" data-act="importzu">Zu den Notizen</button></div>`;
   const bilder = I.neu.reduce((z, x) => z + x.bilder.length, 0);
+  const mehr = I.laeuft ? '' : `<div class="chips mt">
+      <label class="ch add">+ Weitere Dateien<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1" hidden></label>
+      ${istIOS() ? '' : `<label class="ch add">+ Ganzer Ordner<input type="file" webkitdirectory data-import="1" hidden></label>`}
+    </div>`;
   return `<div class="view">${kopf}
     <p class="p">${I.neu.length} ${I.neu.length === 1 ? 'neue Notiz' : 'neue Notizen'} gefunden${bilder ? `, mit ${bilder} ${bilder === 1 ? 'Bild' : 'Bildern'}` : ''}.</p>
     ${I.doppelt ? `<p class="small">${I.doppelt} ${I.doppelt === 1 ? 'Notiz ist' : 'Notizen sind'} schon da (gleicher Titel, gleicher Tag) und ${I.doppelt === 1 ? 'wird' : 'werden'} übersprungen.</p>` : ''}
+    ${I.ohneNotiz ? `<p class="small">${I.ohneNotiz} ${I.ohneNotiz === 1 ? 'Bild passt' : 'Bilder passen'} noch zu keiner Notiz. Wähle auch die passenden Markdown-Dateien.</p>` : ''}
     ${I.fehler ? `<p class="small">${I.fehler} ${I.fehler === 1 ? 'Datei liess' : 'Dateien liessen'} sich nicht lesen.</p>` : ''}
-    ${I.neu.length ? `<div class="k mt">Zum Beispiel</div>${I.neu.slice(0, 5).map(x => `<div class="imp"><b>${esc(x.titel)}</b><span>${esc(fmtTag(x.erstellt))}${x.ordner ? ' · Ordner ' + esc(x.ordner) : ''}</span></div>`).join('')}
+    ${mehr}
+    ${I.neu.length ? `<div class="k mt">Zum Beispiel</div>${I.neu.slice(0, 5).map(x => `<div class="imp"><b>${esc(x.titel)}</b><span>${esc(fmtTag(x.erstellt))}${x.bilder.length ? ` · ${x.bilder.length} ${x.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}${x.ordner ? ' · Ordner ' + esc(x.ordner) : ''}</span></div>`).join('')}
     <div class="mt"><button class="btn pri" data-act="importok" ${I.laeuft ? 'disabled' : ''}>${I.laeuft ? `Wird importiert … ${I.fertig} von ${I.neu.length}` : `${I.neu.length} ${I.neu.length === 1 ? 'Notiz' : 'Notizen'} importieren`}</button></div>
     <p class="small" style="margin-top:12px">Die Rubrik erkennt die App am Titel, z.B. «Film. Erstes Bild». Datum und Bilder bleiben erhalten.</p>` : ''}
+    ${istIOS() ? `<p class="small" style="margin-top:12px">Ganzen Export-Ordner auf einmal: In der App «Dateien» den Ordner lange drücken, «Komprimieren» wählen und hier die ZIP-Datei hinzufügen.</p>` : ''}
   </div>`;
 }
-async function dataUrlZuBlob(u) { return (await fetch(u)).blob(); }
+async function dataUrlZuBlob(u) { return u instanceof Blob ? u : (await fetch(u)).blob(); }
 async function importieren() {
   const I = S.import; if (!I || I.laeuft) return;
   I.laeuft = true; S.keinScroll = true; render();
@@ -940,6 +998,111 @@ document.addEventListener('change', ev => {
   if (!ev.target.dataset || !ev.target.dataset.import) return;
   const files = [...ev.target.files]; ev.target.value = '';
   if (files.length) importLesen(files);
+});
+
+
+// ---------- Sicherung (wie in der Buch-App) ----------
+// Alle Notizen, Fotos, Tonaufnahmen und Rubriken in einer ZIP-Datei. Bleibt auf dem Gerät,
+// bis du sie selbst über das Teilen-Menü sicherst (z.B. «In Dateien sichern» oder AirDrop an den Mac).
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+async function zipBauen(eintraege) {
+  const teile = [], zentral = []; let o = 0; const enc = new TextEncoder();
+  const j = new Date(), dt = ((j.getFullYear() - 1980) << 9) | ((j.getMonth() + 1) << 5) | j.getDate(), tm = (j.getHours() << 11) | (j.getMinutes() << 5) | (j.getSeconds() >> 1);
+  for (const [name, inhalt] of eintraege) {
+    const d = inhalt instanceof Uint8Array ? inhalt : new Uint8Array(await inhalt.arrayBuffer());
+    const nb = enc.encode(name), crc = crc32(d);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x800, true); h.setUint16(10, tm, true); h.setUint16(12, dt, true);
+    h.setUint32(14, crc, true); h.setUint32(18, d.length, true); h.setUint32(22, d.length, true); h.setUint16(26, nb.length, true);
+    const z = new DataView(new ArrayBuffer(46));
+    z.setUint32(0, 0x02014b50, true); z.setUint16(4, 20, true); z.setUint16(6, 20, true); z.setUint16(8, 0x800, true); z.setUint16(12, tm, true); z.setUint16(14, dt, true);
+    z.setUint32(16, crc, true); z.setUint32(20, d.length, true); z.setUint32(24, d.length, true); z.setUint16(28, nb.length, true); z.setUint32(42, o, true);
+    teile.push(h, nb, d); zentral.push(z, nb); o += 30 + nb.length + d.length;
+  }
+  const zl = zentral.reduce((a, x) => a + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, eintraege.length, true); e.setUint16(10, eintraege.length, true);
+  e.setUint32(12, zl, true); e.setUint32(16, o, true);
+  return new Blob([...teile, ...zentral, e], { type: 'application/zip' });
+}
+const heuteISO = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+const sicherungZuletzt = () => +localStorage.getItem('notizen-sicherung') || 0;
+async function sicherungErstellen() {
+  S.sicherung = { state: 'prep' }; S.keinScroll = true; render();
+  try {
+    const blobs = (await DB.all('blobs')) || [], meta = (await DB.all('meta')) || [];
+    const daten = { app: 'notizen', version: 1, erstellt: new Date().toISOString(), notes: S.notes.map(nurDaten), meta,
+      blobs: blobs.map(b => ({ id: b.id, typ: b.blob.type || '' })) };
+    const eintraege = [['notizen.json', new TextEncoder().encode(JSON.stringify(daten))]].concat(blobs.map(b => ['dateien/' + b.id, b.blob]));
+    const zip = await zipBauen(eintraege);
+    S.sicherung = { state: 'ready', file: new File([zip], `Notizen-Sicherung-${heuteISO()}.zip`, { type: 'application/zip' }) };
+  } catch (e) { S.sicherung = { state: 'error', fehler: e.message }; }
+  S.keinScroll = true; render();
+}
+async function sicherungTeilen() {
+  const f = S.sicherung && S.sicherung.file; if (!f) return;
+  let ok = false;
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); ok = true; } catch (e) { ok = false; }
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); ok = true;
+  }
+  // Nur als gesichert zählen, wenn das Teilen-Menü nicht abgebrochen wurde
+  if (ok) { localStorage.setItem('notizen-sicherung', Date.now()); localStorage.removeItem('notizen-sicherung-spaeter'); S.sicherung = null; S.keinScroll = true; render(); }
+}
+async function sicherungLesen(f) {
+  try {
+    const dateien = await zipAuspacken(f);
+    const j = dateien.find(x => x.name === 'notizen.json');
+    const daten = j && JSON.parse(await j.text());
+    if (!daten || daten.app !== 'notizen' || !Array.isArray(daten.notes)) throw new Error('Diese Datei ist keine Sicherung der Notizen-App.');
+    S.ladeFrage = { daten, dateien: new Map(dateien.map(x => [x.name, x])) };
+  } catch (e) { S.ladeFrage = { fehler: e.message || 'Die Sicherung konnte nicht gelesen werden.' }; }
+  S.keinScroll = true; render();
+}
+async function sicherungLaden() {
+  const { daten, dateien } = S.ladeFrage;
+  S.ladeFrage = { laeuft: true }; S.keinScroll = true; render();
+  await DB.req('blobs', st => st.clear(), 'readwrite');
+  await DB.req('notes', st => st.clear(), 'readwrite');
+  await DB.req('meta', st => st.clear(), 'readwrite');
+  for (const b of daten.blobs || []) { const f = dateien.get(b.id); if (f) await DB.put('blobs', { id: b.id, blob: new Blob([f], { type: b.typ }) }); }
+  await DB.put('meta', daten.meta || []);
+  await DB.put('notes', daten.notes);
+  location.reload();
+}
+function sicherungFaellig() {
+  if (S.look.erinnern !== 'an' || !S.notes.some(n => !n.test && !(window.STARTNOTIZEN || []).some(x => x.id === n.id))) return false;
+  const jetzt = Date.now(), spaeter = +localStorage.getItem('notizen-sicherung-spaeter') || 0;
+  if (jetzt < spaeter) return false;
+  const z = sicherungZuletzt(), tage = z ? Math.floor((jetzt - z) / 864e5) : null;
+  return tage !== null && tage < 7 ? false : tage;
+}
+function sicherungHtml() {
+  const s = S.sicherung, l = S.ladeFrage, z = sicherungZuletzt();
+  let h = `<div class="k mt">Sicherung</div>
+    <p class="small hint">Deine Notizen sind nur auf diesem Gerät gespeichert. Sichere sie ab und zu und schick die Datei per AirDrop an deinen Mac.</p>`;
+  if (!s) h += `<button class="row" data-act="sicherung"><span>Sicherung erstellen</span>${ic('chevR', 'sm')}</button>`;
+  else if (s.state === 'prep') h += `<div class="row"><span>Sicherung wird vorbereitet …</span></div>`;
+  else if (s.state === 'error') h += `<div class="row"><span>Das hat nicht geklappt: ${esc(s.fehler)}</span></div>`;
+  else h += `<div class="sich"><p class="p">${esc(s.file.name)} · ${s.file.size < 1048576 ? Math.max(1, Math.round(s.file.size / 1024)) + ' KB' : Math.round(s.file.size / 1048576 * 10) / 10 + ' MB'}</p>
+      <button class="btn pri" data-act="sichteilen">Sichern oder senden</button>
+      <p class="small" style="margin-top:10px">Öffnet das Teilen-Menü: «In Dateien sichern», AirDrop an den Mac oder eine andere App.</p></div>`;
+  if (l && l.fehler) h += `<p class="small" style="margin:10px 0">${esc(l.fehler)}</p>`;
+  if (l && l.laeuft) h += `<div class="row"><span>Sicherung wird geladen …</span></div>`;
+  else if (l && l.daten) {
+    const d = l.daten, wann = d.erstellt ? fmtTag(d.erstellt) : 'unbekannt';
+    h += `<div class="sich"><p class="p">Sicherung vom ${esc(wann)} mit ${d.notes.length} ${d.notes.length === 1 ? 'Notiz' : 'Notizen'} laden? Deine jetzigen Notizen auf diesem Gerät werden dabei ersetzt.</p>
+      <div class="chips"><button class="btn pri" data-act="sichladen">Laden</button><button class="btn" data-act="sichnein">Abbrechen</button></div></div>`;
+  } else h += `<label class="row"><span>Sicherung laden</span>${ic('chevR', 'sm')}<input type="file" accept=".zip,application/zip" data-sicherung="1"></label>`;
+  h += `<div class="k" style="margin-top:18px">Wöchentlich erinnern</div>
+    <div class="seg">${[['an', 'Ja'], ['aus', 'Nein']].map(([v, t]) => `<button class="${S.look.erinnern === v ? 'on' : ''}" data-act="look" data-k="erinnern" data-v="${v}">${t}</button>`).join('')}</div>
+    <p class="small">Letzte Sicherung: ${z ? esc(fmtTag(z)) : 'noch keine'}</p>`;
+  return h;
+}
+document.addEventListener('change', ev => {
+  if (!ev.target.dataset || !ev.target.dataset.sicherung) return;
+  const f = ev.target.files[0]; ev.target.value = ''; if (f) sicherungLesen(f);
 });
 
 // ---------- Tonaufnahmen ----------
@@ -1269,6 +1432,12 @@ document.addEventListener('click', async ev => {
   switch (a) {
     case 'go': if (!teile().length || teile()[0] === 'h') S.homeScroll = window.scrollY; geh(el.dataset.h); break;
     case 'back': zurueck(); break;
+    case 'sicherung': sicherungErstellen(); break;
+    case 'sichteilen': sicherungTeilen(); break;
+    case 'sichladen': sicherungLaden(); break;
+    case 'sichnein': S.ladeFrage = null; S.keinScroll = true; render(); break;
+    case 'sichjetzt': S.sicherung = null; geh('#/einstellungen'); sicherungErstellen(); break;
+    case 'sichspaeter': localStorage.setItem('notizen-sicherung-spaeter', Date.now() + 864e5); render(); break;
     case 'suche': S.sucheOffen = true; S.sucheFokus = true; render(); break;
     case 'suchezu': S.sucheOffen = false; S.q = ''; S.limit = 80; render(); break;
     case 'ansicht': S.look.ansicht = S.look.ansicht === 'bilder' ? 'liste' : 'bilder'; lookSpeichern(); S.limit = 80; render(); break;

@@ -93,7 +93,7 @@ a { color: inherit; text-decoration: none; }
 .month:first-child { margin-top: 4px; }
 .nit { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 22px; width: 100%; text-align: left; }
 .nit-t { flex: 1; min-width: 0; }
-.nit b { display: block; font-size: 15px; font-weight: 500; line-height: 1.3; }
+.nit b { display: block; font-size: 13px; font-weight: 500; line-height: 1.45; text-transform: uppercase; letter-spacing: .02em; }
 .nit .ex { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   font-size: 13px; line-height: 1.45; margin-top: 3px; }
 .nit .meta { font-size: 11px; margin-top: 5px; }
@@ -103,15 +103,15 @@ a { color: inherit; text-decoration: none; }
 .more { height: 1px; }
 .rhead { display: flex; justify-content: space-between; align-items: center; margin: -6px 0 22px; }
 
-/* Leiste unten: Foto, Sprechen, Bilder */
+/* Leiste unten: Foto, Sprechen, Upload. Harte Kante, kein Verlauf */
 .dk { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 5px; width: 70px;
   font-size: 9px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
 .dk input { display: none; }
-.dk.mic { width: 76px; height: 76px; border-radius: 50%; background: var(--fg); color: var(--bg); justify-content: center; margin: 0 26px; }
-.dk.mic .ic { width: 32px; height: 32px; }
+.dk.mic { width: 64px; height: 64px; border-radius: 50%; background: var(--fg); color: var(--bg); justify-content: center; margin: 0 26px; }
+.dk.mic .ic { width: 28px; height: 28px; }
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center;
   align-items: center; padding: 18px 0 calc(16px + env(safe-area-inset-bottom));
-  background: linear-gradient(to top, var(--bg) 72%, transparent); pointer-events: none; }
+  background: var(--bg); pointer-events: none; }
 .newb { pointer-events: auto; width: 64px; height: 64px; border-radius: 50%; background: var(--fg); color: var(--bg);
   display: flex; align-items: center; justify-content: center; }
 .newb .ic { width: 28px; height: 28px; }
@@ -294,3 +294,8 @@ label.row { position: relative; cursor: pointer; }
 .imp { margin-bottom: 12px; }
 .imp b { display: block; font-size: 13px; font-weight: 500; }
 .imp span { display: block; font-size: 11px; margin-top: 2px; }
+
+/* Sicherung */
+.sich { margin: 6px 0 18px; }
+.erinn { margin: 4px 0 26px; }
+.erinn .p { margin: 0 0 10px; }

@@ -299,3 +299,68 @@ label.row { position: relative; cursor: pointer; }
 .sich { margin: 6px 0 18px; }
 .erinn { margin: 4px 0 26px; }
 .erinn .p { margin: 0 0 10px; }
+
+/* Einstellungen: überall gleiche Schriftgrösse. Unterschiede nur über
+   Grossbuchstaben (Seitentitel, Abschnitte), Unterstreichen (Seitentitel) und Kursiv (Erklärungen). */
+.v-einst, .v-einst .row, .v-einst .small, .v-einst .p, .v-einst .k, .v-einst .ttl, .v-einst .foot, .v-einst .lnk,
+.v-einst .seg button, .v-einst .ch, .v-einst .btn, .v-einst .txtbtn, .v-einst .imp b, .v-einst .imp span, .v-einst .empty { font-size: 13px; font-weight: 400; }
+.v-einst .ttl { text-transform: uppercase; letter-spacing: .06em; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.v-einst .k { text-transform: uppercase; letter-spacing: .06em; }
+.v-einst .small, .v-einst .hint, .v-einst .foot { font-style: italic; }
+.v-einst .rowt { gap: 4px; }
+.v-einst .umb { font-size: 16px; }
+.v-einst .imp span { font-style: italic; }
+.v-einst .anl { margin: 0 0 12px; }
+
+/* ===== Schriftregel für die ganze App (Lisa, 6.12.2026) =====
+   Überall die gleiche Schriftgrösse (13px), kein Halbfett.
+   Unterschiede nur über: GROSSBUCHSTABEN (Titel, Beschriftungen), unterstrichen (Seitentitel, Auswahl), kursiv (Erklärungen).
+   Ausnahmen: die Druckseiten (.doc, eigene Grössen je nach Druckeinstellung) und die grosse Zeitanzeige beim Aufnehmen. */
+#app, #app button, #app input, #app textarea, #app label, #app b, #app h1, #app h2, #app p, #app span:not(.badge) { font-weight: 400; }
+.ttl, .txtbtn, .k, .fk, .small, .srch input, .srch input::placeholder, .ch, .ch .n, .ch input, .btn, .btn.sm, .seg button,
+.sugline, .sugline button, .why, .nit b, .nit .ex, .nit .meta, .dk, .nt, .nmeta, .txt, .rrow b, .ed-t, .ed-x, .addimg,
+.atext, .rtext, .rtext .hint, .rmsg, .toast, .ocr button, .ocr-t, .bub, .sortv, .foot, .p, .lnk, .umb, .imp b, .imp span,
+.row, .empty { font-size: 13px; }
+/* Seitentitel: gross und unterstrichen */
+.ttl, .nt { text-transform: uppercase; letter-spacing: .06em; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+/* Titel von Notizen und Beschriftungen: Grossbuchstaben */
+.k, .fk, .dk, .addimg, .nit b, .rrow b, .ed-t { text-transform: uppercase; letter-spacing: .06em; }
+.ed-t::placeholder { text-transform: none; letter-spacing: 0; }
+/* Erklärungen: kursiv */
+.small, .hint, .foot, .empty { font-style: italic; }
+/* Hervorhebungen ohne Halbfett: unterstrichen */
+.txtbtn.b, .sortlist .b, .toast button { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.txt { line-height: 1.55; }
+#app .doc .d-k, #app .doc .d-t { font-weight: 500; }
+/* Anleitung: Symbole im Text und kleine Beispiele */
+.ic.inl { display: inline-block; width: 15px; height: 15px; vertical-align: -3px; margin: 0 1px; }
+.anleitung .bsp { margin: 4px 0 18px; padding: 4px 0 4px 20px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.anleitung .bsp .pfeil { display: block; }
+.anleitung .bsp .gross { text-transform: uppercase; letter-spacing: .06em; }
+.anleitung .legende span, .anleitung .schritte span { display: block; }
+.anleitung .mini-dock { display: flex; align-items: center; }
+.anleitung .mini-dock .dk { width: 64px; cursor: default; }
+.anleitung .mini-dock .dk.mic { width: 48px; height: 48px; margin: 0 18px; }
+.anleitung .mini-dock .dk.mic .ic { width: 22px; height: 22px; }
+.anleitung .ch.sug .sb { display: inline-flex; align-items: center; gap: 3px; padding: 5px 4px; }
+.anleitung .ch.sug .sb:first-child { padding-left: 10px; }
+.anleitung .ch.sug .sb:last-child { padding-right: 8px; }
+.anleitung .p .ch { display: inline-flex; padding: 1px 8px; }
+label.btn { cursor: pointer; }
+
+/* Zeitraum im Filter: Skala mit zwei Punkten */
+.zeit { position: relative; height: 32px; margin: 0 9px; }
+.zeit-linie { position: absolute; left: 0; right: 0; top: 15px; height: 1px; background: var(--fg); }
+.zeit-wahl { position: absolute; top: 14px; height: 3px; background: var(--fg); }
+.zeit input[type=range] { position: absolute; left: -9px; width: calc(100% + 18px); top: 0; height: 32px; margin: 0;
+  background: transparent; pointer-events: none; -webkit-appearance: none; appearance: none; z-index: 2; }
+.zeit input[type=range]::-webkit-slider-runnable-track { background: transparent; height: 32px; }
+.zeit input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--fg); border: 0; margin-top: 7px; cursor: pointer; }
+.zeit input[type=range]::-moz-range-track { background: transparent; }
+.zeit input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height: 18px; border-radius: 50%; background: var(--fg); border: 0; cursor: pointer; }
+.zeit input[type=range]:focus { outline: none; }
+.zeit-text { display: flex; justify-content: space-between; margin-top: 6px; }
+.cnt .pdfbtn { display: inline-flex; align-items: center; gap: 6px; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.cnt { align-items: center; }

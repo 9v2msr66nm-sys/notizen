@@ -91,7 +91,7 @@ const S = {
   sheet: null, edit: null, lb: null, tagInput: false, newRub: false, delConfirm: false,
   print: Object.assign({ fmt: 'A4', schrift: 'klein', bild: 'klein', np: false }, JSON.parse(localStorage.getItem('druck') || '{}')),
   look: Object.assign({ theme: 'auto', ansicht: 'liste', erinnern: 'an', sort: { by: 'erstellt', dir: 'desc' } }, JSON.parse(localStorage.getItem('notizen-look') || '{}')),
-  filter: { rubriken: [], tags: [], mit: [], jahre: [] }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
+  filter: { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }, sucheOffen: false, sortOffen: false, tagsOffen: false, umb: null, loeschFrage: null,
   urls: new Map(), lastSearchMs: null, speicherHinweis: '', rec: null, foto: null, player: null, notizUndo: null, geloescht: null,
 };
 
@@ -325,6 +325,7 @@ function nachRender(p) {
   const um = $('#umb'); if (um) { um.focus(); um.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); um.blur(); } });
     um.addEventListener('blur', () => umbenennenFertig(um.value)); }
   if (p[0] === 'druck') vorschauSkalieren();
+  if (p[0] === 'filter') zeitBinden();
   if (p[0] === 'e' || p[0] === 'neu') editBinden();
   if (S.foto) fotoBinden();
   const ti = $('#taginp'); if (ti) ti.focus();
@@ -365,6 +366,17 @@ function viewHome() {
 const SORTS = [['erstellt', 'Erstellt'], ['bearbeitet', 'Zuletzt bearbeitet'], ['titel', 'Titel'], ['rubrik', 'Rubrik']];
 const MIT = [['fotos', 'Mit Fotos'], ['ton', 'Mit Ton'], ['text', 'Nur Text']];
 const jahrVon = n => String(new Date(n.created).getFullYear());
+// Zeitraum: Monate als Zahl (Jahr * 12 + Monat), damit die Skala Monat für Monat geht
+const monatVon = t => { const d = new Date(t); return d.getFullYear() * 12 + d.getMonth(); };
+const MONATE_K = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.'];
+const monatText = m => `${MONATE_K[m % 12]} ${Math.floor(m / 12)}`;
+const monatKurz = m => `${String(m % 12 + 1).padStart(2, '0')}.${String(Math.floor(m / 12) % 100).padStart(2, '0')}`;
+function zeitGrenzen() {
+  if (!S.notes.length) return null;
+  let a = Infinity, b = monatVon(Date.now());
+  for (const n of S.notes) { const m = monatVon(n.created); if (m < a) a = m; if (m > b) b = m; }
+  return [a, b];
+}
 function lookSpeichern() { localStorage.setItem('notizen-look', JSON.stringify(S.look)); lookAnwenden(); }
 function lookAnwenden() {
   const t = S.look.theme; if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -375,6 +387,7 @@ function gefiltert(arr = S.notes) {
     (!f.rubriken.length || f.rubriken.includes(n.rubrik || '∅')) &&
     (!f.tags.length || (n.tags || []).some(t => f.tags.includes(t))) &&
     (!f.jahre.length || f.jahre.includes(jahrVon(n))) &&
+    (!f.zeit || (monatVon(n.created) >= f.zeit[0] && monatVon(n.created) <= f.zeit[1])) &&
     (!f.mit.length || f.mit.some(m => m === 'fotos' ? (n.bilder || []).length : m === 'ton' ? (n.audio || []).length
       : !(n.bilder || []).length && !(n.audio || []).length)));
 }
@@ -395,6 +408,7 @@ function blasen() {
   f.tags.forEach(v => out.push({ g: 'tags', v, label: v }));
   f.mit.forEach(v => out.push({ g: 'mit', v, label: MIT.find(m => m[0] === v)[1] }));
   f.jahre.forEach(v => out.push({ g: 'jahre', v, label: v }));
+  if (f.zeit) out.push({ g: 'zeit', label: f.zeit[0] === f.zeit[1] ? monatKurz(f.zeit[0]) : `${monatKurz(f.zeit[0])} – ${monatKurz(f.zeit[1])}` });
   return out;
 }
 function tagZahlen(arr = S.notes) {
@@ -427,19 +441,51 @@ function viewFilter() {
     <div class="chips">${tagsGezeigt.map(t => chip('tags', t, t)).join('')}${rest > 0 ? `<button class="ch" data-act="tagsauf">+ ${rest}</button>` : ''}</div>` : ''}
     <div class="fk">Enthält</div>
     <div class="chips">${MIT.map(([v, l]) => chip('mit', v, l)).join('')}</div>
-    ${jahre.length > 1 ? `<div class="fk">Jahr</div><div class="chips">${jahre.map(j => chip('jahre', j, j)).join('')}</div>` : ''}
-    <div class="foot">${zaehlText()}</div>
+    ${zeitHtml()}
+    <div class="foot" id="fzahl">${zaehlText()}</div>
   </div>`;
+}
+
+// Skala mit zwei Punkten für den Zeitraum (Erstellungsdatum)
+function zeitHtml() {
+  const g = zeitGrenzen(); if (!g || g[0] === g[1]) return '';
+  const [von, bis] = S.filter.zeit || g;
+  return `<div class="fk">Erstellt</div>
+    <div class="zeit" id="zeit" data-min="${g[0]}" data-max="${g[1]}">
+      <div class="zeit-linie"></div><div class="zeit-wahl" id="zeitwahl"></div>
+      <input type="range" id="zvon" min="${g[0]}" max="${g[1]}" step="1" value="${von}" aria-label="Von">
+      <input type="range" id="zbis" min="${g[0]}" max="${g[1]}" step="1" value="${bis}" aria-label="Bis">
+    </div>
+    <div class="zeit-text"><span id="zvont">${monatText(von)}</span><span id="zbist">${monatText(bis)}</span></div>`;
+}
+function zeitBinden() {
+  const box = $('#zeit'); if (!box) return;
+  const v = $('#zvon'), b = $('#zbis'), min = +box.dataset.min, max = +box.dataset.max;
+  const zeigen = () => {
+    const a = +v.value, z = +b.value, w = max - min;
+    $('#zeitwahl').style.left = ((a - min) / w * 100) + '%'; $('#zeitwahl').style.right = ((max - z) / w * 100) + '%';
+    $('#zvont').textContent = monatText(a); $('#zbist').textContent = monatText(z);
+    v.style.zIndex = a >= max - (max - min) * .05 ? 4 : 2; // Liegt «Von» ganz rechts, muss man ihn trotzdem greifen können
+  };
+  const setzen = e => {
+    let a = +v.value, z = +b.value;
+    if (a > z) { if (e.target === v) v.value = a = z; else b.value = z = a; }
+    S.filter.zeit = a === min && z === max ? null : [a, z];
+    zeigen(); const fz = $('#fzahl'); if (fz) fz.textContent = zaehlText(); S.limit = 80; S.homeScroll = 0;
+  };
+  v.addEventListener('input', setzen); b.addEventListener('input', setzen);
+  zeigen();
 }
 
 // ---------- Einstellungen ----------
 function viewEinstellungen(teil) {
   if (teil === 'rubriken' || teil === 'schlagwoerter') return viewVerwalten(teil);
   if (teil === 'import') return viewImport();
+  if (teil === 'anleitung') return viewAnleitung();
   const lk = S.look;
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${lk[k] === v ? 'on' : ''}" data-act="look" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const test = S.notes.filter(n => n.test).length;
-  return `<div class="view">
+  return `<div class="view v-einst">
     <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
       <span class="ttl">Einstellungen</span><span class="ib"></span></header>
     <div class="k">Erscheinungsbild</div>
@@ -447,8 +493,10 @@ function viewEinstellungen(teil) {
     <div class="k mt">Ordnung</div>
     <button class="row" data-act="go" data-h="#/einstellungen/rubriken"><span>Rubriken verwalten</span>${ic('chevR', 'sm')}</button>
     <button class="row" data-act="go" data-h="#/einstellungen/schlagwoerter"><span>Schlagwörter verwalten</span>${ic('chevR', 'sm')}</button>
+    <div class="k mt">Hilfe</div>
+    <button class="row" data-act="go" data-h="#/einstellungen/anleitung"><span>Anleitung</span>${ic('chevR', 'sm')}</button>
     <div class="k mt">Importieren</div>
-    <label class="row"><span class="rowt"><span>Aus Apple Notizen importieren</span><span class="small">Markdown-Dateien mit ihren Bildern, eine ZIP-Datei vom Export-Ordner oder die Export-Datei vom Mac</span></span>${ic('chevR', 'sm')}<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1"></label>
+    <button class="row" data-act="go" data-h="#/einstellungen/import"><span>Aus Apple Notizen importieren</span>${ic('chevR', 'sm')}</button>
     ${sicherungHtml()}
     <div class="k mt">Testen</div>
     <button class="row" data-act="testneu"><span class="rowt"><span>1000 Test-Notizen erzeugen</span><span class="small">erfunden, zum Prüfen der Geschwindigkeit</span></span></button>
@@ -470,7 +518,7 @@ function viewVerwalten(teil) {
       <button class="${frage ? 'txtbtn' : 'ib'}" data-act="verwaltweg" data-k="${art}" data-v="${esc(name)}" aria-label="${esc(name)} entfernen">${frage ? 'Wirklich entfernen?' : ic('x', 'sm')}</button></div>`;
   };
   const neu = S.umb && S.umb.art === art && S.umb.alt === null;
-  return `<div class="view">
+  return `<div class="view v-einst">
     <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
       <span class="ttl">${rub ? 'Rubriken' : 'Schlagwörter'}</span><span class="ib"></span></header>
     <p class="p hint">${rub ? 'Mit dem Stift benennst du eine Rubrik um. Sie ändert sich dann bei allen Notizen, die sie haben. Gibst du den Namen einer anderen Rubrik ein, werden beide zusammengelegt.'
@@ -536,7 +584,7 @@ function listeRendern() {
   const filterAktiv = S.q || blasen().length;
   // Anzahl nur, wenn ein Filter oder eine Suche aktiv ist. Sortieren gibt es nur noch in der Filter-Seite.
   const zahl = arr.length === 1 ? '1 Notiz' : `${arr.length} Notizen`;
-  let html = filterAktiv && arr.length ? `<div class="k cnt"><span>${zahl}</span></div>` : '';
+  let html = filterAktiv && arr.length ? `<div class="k cnt"><span>${zahl}</span><button class="pdfbtn" data-act="go" data-h="#/druck/a">${ic('print', 'inl')} Als PDF</button></div>` : '';
   if (!arr.length) {
     html += filterAktiv ? `<p class="empty">Nichts gefunden.</p>${blasen().length ? '<p style="text-align:center"><button class="btn sm" data-act="freset">Filter zurücksetzen</button></p>' : ''}`
       : `<p class="empty">Noch keine Notizen.<br><br>Unten sprechen, fotografieren oder Upload wählen.<br>Oben + zum Schreiben.</p>`;
@@ -947,15 +995,29 @@ function viewImport() {
   const I = S.import;
   const kopf = `<header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
       <span class="ttl">Importieren</span><span class="ib"></span></header>`;
-  if (!I) return `<div class="view">${kopf}<p class="p hint">Keine Dateien gewählt.</p></div>`;
-  if (I.erledigt) return `<div class="view">${kopf}<p class="p">${I.erledigt} ${I.erledigt === 1 ? 'Notiz' : 'Notizen'} importiert.</p>
+  if (!I) return `<div class="view v-einst anleitung">${kopf}
+    <p class="p">Du kannst Notizen aus Apple Notizen übernehmen, mit Bildern und Datum.</p>
+    <div class="k mt">Eine Notiz</div>
+    ${schritte(['In Apple Notizen die Notiz öffnen und teilen', '«Als Markdown exportieren» und in Dateien sichern', 'Hier «Dateien wählen» und die Markdown-Datei und ihre Bilder wählen'])}
+    <div class="k mt">Ganzer Export-Ordner</div>
+    ${istIOS() ? schritte(['In der App «Dateien» den Ordner lange drücken', '«Komprimieren» wählen', 'Hier «Dateien wählen» und die ZIP-Datei wählen'])
+      : schritte(['Hier «Ganzer Ordner» wählen', 'Den Export-Ordner auswählen'])}
+    <div class="k mt">Viele Notizen vom Mac</div>
+    <p class="p anl">Das Werkzeug «Apple Notizen exportieren» auf dem Mac legt eine Export-Datei an. Diese hier wählen.</p>
+    <p class="small">Du kannst danach noch weitere Dateien hinzufügen, bevor du importierst. Bilder kommen zu der Notiz, in der sie vorkommen. Alles bleibt auf diesem Gerät.</p>
+    <div class="chips mt">
+      <label class="btn pri">Dateien wählen<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1" hidden></label>
+      ${istIOS() ? '' : `<label class="btn">Ganzer Ordner<input type="file" webkitdirectory data-import="1" hidden></label>`}
+    </div>
+  </div>`;
+  if (I.erledigt) return `<div class="view v-einst">${kopf}<p class="p">${I.erledigt} ${I.erledigt === 1 ? 'Notiz' : 'Notizen'} importiert.</p>
     <button class="btn pri" data-act="importzu">Zu den Notizen</button></div>`;
   const bilder = I.neu.reduce((z, x) => z + x.bilder.length, 0);
   const mehr = I.laeuft ? '' : `<div class="chips mt">
       <label class="ch add">+ Weitere Dateien<input type="file" multiple accept="${IMPORT_ACCEPT}" data-import="1" hidden></label>
       ${istIOS() ? '' : `<label class="ch add">+ Ganzer Ordner<input type="file" webkitdirectory data-import="1" hidden></label>`}
     </div>`;
-  return `<div class="view">${kopf}
+  return `<div class="view v-einst">${kopf}
     <p class="p">${I.neu.length} ${I.neu.length === 1 ? 'neue Notiz' : 'neue Notizen'} gefunden${bilder ? `, mit ${bilder} ${bilder === 1 ? 'Bild' : 'Bildern'}` : ''}.</p>
     ${I.doppelt ? `<p class="small">${I.doppelt} ${I.doppelt === 1 ? 'Notiz ist' : 'Notizen sind'} schon da (gleicher Titel, gleicher Tag) und ${I.doppelt === 1 ? 'wird' : 'werden'} übersprungen.</p>` : ''}
     ${I.ohneNotiz ? `<p class="small">${I.ohneNotiz} ${I.ohneNotiz === 1 ? 'Bild passt' : 'Bilder passen'} noch zu keiner Notiz. Wähle auch die passenden Markdown-Dateien.</p>` : ''}
@@ -964,7 +1026,6 @@ function viewImport() {
     ${I.neu.length ? `<div class="k mt">Zum Beispiel</div>${I.neu.slice(0, 5).map(x => `<div class="imp"><b>${esc(x.titel)}</b><span>${esc(fmtTag(x.erstellt))}${x.bilder.length ? ` · ${x.bilder.length} ${x.bilder.length === 1 ? 'Bild' : 'Bilder'}` : ''}${x.ordner ? ' · Ordner ' + esc(x.ordner) : ''}</span></div>`).join('')}
     <div class="mt"><button class="btn pri" data-act="importok" ${I.laeuft ? 'disabled' : ''}>${I.laeuft ? `Wird importiert … ${I.fertig} von ${I.neu.length}` : `${I.neu.length} ${I.neu.length === 1 ? 'Notiz' : 'Notizen'} importieren`}</button></div>
     <p class="small" style="margin-top:12px">Die Rubrik erkennt die App am Titel, z.B. «Film. Erstes Bild». Datum und Bilder bleiben erhalten.</p>` : ''}
-    ${istIOS() ? `<p class="small" style="margin-top:12px">Ganzen Export-Ordner auf einmal: In der App «Dateien» den Ordner lange drücken, «Komprimieren» wählen und hier die ZIP-Datei hinzufügen.</p>` : ''}
   </div>`;
 }
 async function dataUrlZuBlob(u) { return u instanceof Blob ? u : (await fetch(u)).blob(); }
@@ -1000,6 +1061,51 @@ document.addEventListener('change', ev => {
   if (files.length) importLesen(files);
 });
 
+
+
+// ---------- Anleitung ----------
+// Mit den echten Symbolen der App und kleinen Beispielen, die genau so aussehen wie in der App.
+const I = n => ic(n, 'inl');
+const bsp = html => `<div class="bsp" aria-hidden="true">${html}</div>`;
+const schritte = arr => `<div class="bsp schritte">${arr.map((x, i) => `<span>${i + 1}. ${x}</span>`).join('')}</div>`;
+const ANLEITUNG = () => [
+  ['Das Wichtigste', `<p class="p anl">Deine Notizen sind nur auf diesem Gerät gespeichert. Es gibt kein Konto und keine Synchronisation. Sichere sie darum ab und zu (siehe «Sicherung»).</p>
+    <p class="p anl">Achtung: Wenn du die App vom Home-Bildschirm löschst, sind auch ihre Notizen weg. Mach vorher eine Sicherung.</p>`],
+  ['Die Symbole oben', `<div class="bsp legende">
+      <span>${I('plus')} Schreiben</span><span>${I('search')} Suchen</span><span>${I('filter')} Filter und Reihenfolge</span>
+      <span>${I('list')} ${I('grid')} Liste oder Bilder</span><span>${I('settings')} Einstellungen</span></div>`],
+  ['Neue Notiz', `${bsp(`<div class="mini-dock"><span class="dk">${ic('cam')}Foto</span><span class="dk mic">${ic('mic')}</span><span class="dk">${ic('pics')}Upload</span></div>`)}
+    <p class="p anl">${I('mic')} In der Mitte sprechen: Die App nimmt auf und schreibt mit. ${I('cam')} «Foto» fotografiert direkt, ${I('pics')} «Upload» nimmt Bilder aus deinen Fotos. ${I('plus')} oben links ist zum Schreiben.</p>
+    <p class="p anl">Sagst du am Schluss «Der Titel ist …», wird das der Titel.</p>
+    ${bsp(`<span class="hint">«… und dann Regen. Der Titel ist Film Fluss»</span><span class="pfeil">${I('arrowD')}</span><span class="gross">FILM. FLUSS</span>`)}`],
+  ['Rubriken', `<p class="p anl">Beginnt der Titel mit einer Rubrik und einem Punkt, ordnet die App die Notiz selbst ein:</p>
+    ${bsp(`<span class="gross">FILM. SZENE AM BAHNHOF</span><span class="pfeil">${I('arrowD')}</span><span class="chips"><span class="ch on">Film</span></span>`)}
+    <p class="p anl">Du kannst die Rubrik auch beim Bearbeiten unten wählen. Eine neue Rubrik machst du dort mit <span class="ch add">+ Neue Rubrik</span> oder in den Einstellungen unter «Rubriken verwalten». Dort kannst du mit ${I('pencil')} umbenennen und zusammenlegen und mit ${I('x')} entfernen.</p>`],
+  ['Vorschläge der App', `<p class="p anl">Alles in Salbeigrün ist ein Vorschlag der App: Schlagwörter, eine Rubrik oder erkannter Text.</p>
+    ${bsp(`<span class="chips"><span class="ch sug"><span class="sb">Regen&nbsp;${ic('ok')}</span><span class="sb">${ic('x')}</span></span></span>`)}
+    <p class="p anl">${I('ok')} übernimmt den Vorschlag, ${I('x')} lehnt ihn ab. Abgelehnte Schlagwörter schlägt die App bei dieser Notiz nicht mehr vor.</p>
+    <p class="p anl">Unter «Passt dazu» zeigt die App Notizen mit gemeinsamen Schlagwörtern oder Wörtern.</p>`],
+  ['Fotos und Text erkennen', `<p class="p anl">Beim Bearbeiten tippst du ein Foto an, um es ${I('crop')} zuzuschneiden, ${I('rot')} zu drehen oder schwarze Ränder zu entfernen. Das Original bleibt erhalten.</p>
+    <p class="p anl">${I('txt')} «Text erkennen» liest Text auf Fotos, z.B. Begleittexte in Ausstellungen. Das passiert nur auf diesem Gerät.</p>`],
+  ['Finden', `<p class="p anl">${I('search')} sucht in Titel, Text und Schlagwörtern. Im ${I('filter')} Filter wählst du Rubriken, Schlagwörter, «Mit Fotos», «Mit Ton» oder Jahre, und dort stellst du auch die Reihenfolge ein. Aktive Filter stehen als Blasen oben:</p>
+    ${bsp(`<span class="chips"><span class="bub">Film ${ic('x', 'xs')}</span><span class="bub">Regen ${ic('x', 'xs')}</span></span>`)}
+    <p class="p anl">Ein Tippen auf eine Blase entfernt den Filter. Mit ${I('list')} und ${I('grid')} wechselst du zwischen Liste und Bildern.</p>`],
+  ['Rückgängig', `<p class="p anl">Beim Bearbeiten und in einer Notiz gibt es oben ${I('undo')}. Nach dem Löschen erscheint unten kurz «Rückgängig».</p>`],
+  ['Drucken', `<p class="p anl">In einer Notiz oben ${I('print')}. Du wählst A4 oder A5, Schrift- und Bildgrösse. Ist im Filter genau eine Rubrik gewählt, kannst du die ganze Rubrik drucken. Im Druckfenster kannst du statt auf Papier auch «Als PDF sichern».</p>`],
+  ['Aus Apple Notizen importieren', `<p class="p anl">Eine Notiz:</p>
+    ${schritte(['In Apple Notizen die Notiz öffnen und teilen', '«Als Markdown exportieren» und in Dateien sichern', `Hier: ${I('settings')} Einstellungen, «Aus Apple Notizen importieren»`, 'Die Markdown-Datei und ihre Bilder wählen'])}
+    <p class="p anl">Mit <span class="ch add">+ Weitere Dateien</span> kannst du nachträglich noch etwas dazunehmen. Ein ganzer Export-Ordner auf einmal:</p>
+    ${schritte(['In der App «Dateien» den Ordner lange drücken', '«Komprimieren» wählen', 'Hier die ZIP-Datei wählen'])}`],
+  ['Sicherung', `${schritte(['«Sicherung erstellen»', '«Sichern oder senden»', '«In Dateien sichern» oder per AirDrop an den Mac'])}
+    <p class="p anl">«Sicherung laden» ersetzt alle Notizen auf diesem Gerät durch die Sicherung. Auf Wunsch erinnert dich die App einmal pro Woche.</p>`],
+];
+function viewAnleitung() {
+  return `<div class="view v-einst anleitung">
+    <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('chevL')}</button>
+      <span class="ttl">Anleitung</span><span class="ib"></span></header>
+    ${ANLEITUNG().map(([t, html], i) => `<div class="k${i ? ' mt' : ''}">${esc(t)}</div>${html}`).join('')}
+  </div>`;
+}
 
 // ---------- Sicherung (wie in der Buch-App) ----------
 // Alle Notizen, Fotos, Tonaufnahmen und Rubriken in einer ZIP-Datei. Bleibt auf dem Gerät,
@@ -1349,6 +1455,7 @@ function docHtml(notes, titelRubrik) {
 function druckNotizen(p) {
   if (p[1] === 'n') { const n = S.byId.get(p[2]); return n ? { notes: [n], rub: null } : { notes: [], rub: null }; }
   if (p[1] === 'r') return { notes: S.notes.filter(n => n.rubrik === p[2]).slice().sort((a, b) => a.created - b.created), rub: p[2] };
+  if (p[1] === 'a') return { notes: treffer(), rub: null, auswahl: true }; // aktuelle Suche oder Filter, in der gewählten Reihenfolge
   return { notes: [], rub: null };
 }
 const MASS = { A4: { w: 210, m: [18, 20] }, A5: { w: 148, m: [14, 15] } };
@@ -1357,7 +1464,7 @@ function viewDruck(p) {
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${P[key] === v ? 'on' : ''}" data-act="popt" data-k="${key}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const m = MASS[P.fmt];
   return `<div class="view">
-    <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('back')}</button><span class="ttl">${rub ? 'Rubrik ' + esc(rub) + ' drucken' : 'Notiz drucken'}</span><span class="ib"></span></header>
+    <header class="top"><button class="ib" data-act="back" aria-label="Zurück">${ic('back')}</button><span class="ttl">${rub ? 'Rubrik ' + esc(rub) + ' drucken' : p[1] === 'a' ? `Auswahl drucken · ${notes.length}` : 'Notiz drucken'}</span><span class="ib"></span></header>
     <div class="pctl">
       <div class="k">Format</div>${seg('fmt', [['A4', 'A4'], ['A5', 'A5']])}
       <div class="k">Schrift</div>${seg('schrift', [['klein', 'Klein'], ['mittel', 'Mittel']])}
@@ -1443,15 +1550,15 @@ document.addEventListener('click', async ev => {
     case 'ansicht': S.look.ansicht = S.look.ansicht === 'bilder' ? 'liste' : 'bilder'; lookSpeichern(); S.limit = 80; render(); break;
     case 'look': S.look[el.dataset.k] = v; lookSpeichern(); S.keinScroll = true; render(); break;
     case 'fwahl': { const g = el.dataset.g; const l = S.filter[g]; S.filter[g] = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break; }
-    case 'fweg': { const b = blasen()[+el.dataset.i]; if (b) S.filter[b.g] = S.filter[b.g].filter(x => x !== b.v); S.limit = 80; render(); break; }
-    case 'freset': S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
+    case 'fweg': { const b = blasen()[+el.dataset.i]; if (b) { if (b.g === 'zeit') S.filter.zeit = null; else S.filter[b.g] = S.filter[b.g].filter(x => x !== b.v); } S.limit = 80; render(); break; }
+    case 'freset': S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.limit = 80; S.homeScroll = 0; S.keinScroll = true; render(); break;
     case 'sortauf': S.sortOffen = !S.sortOffen; S.keinScroll = true; render(); break;
     case 'sort': { const so = S.look.sort; if (so.by === v) so.dir = so.dir === 'desc' ? 'asc' : 'desc'; else { so.by = v; so.dir = v === 'titel' || v === 'rubrik' ? 'asc' : 'desc'; } lookSpeichern(); S.homeScroll = 0; S.keinScroll = true; render(); break; }
     case 'tagsauf': S.tagsOffen = true; S.keinScroll = true; render(); break;
     case 'umb': S.umb = { art: el.dataset.k, alt: v || null }; S.loeschFrage = null; S.keinScroll = true; render(); break;
     case 'verwaltweg': await verwaltenEntfernen(el.dataset.k, v); break;
     case 'importok': await importieren(); break;
-    case 'importzu': S.import = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.look.sort = { by: 'erstellt', dir: 'desc' }; lookSpeichern(); ersetze('#/'); break;
+    case 'importzu': S.import = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.look.sort = { by: 'erstellt', dir: 'desc' }; lookSpeichern(); ersetze('#/'); break;
     case 'menu': geh('#/einstellungen'); break;
     case 'sheetclose': S.sheet = null; S.resetFrage = false; render(); break;
     case 'testneu': el.querySelector('span span').textContent = 'Wird erzeugt …'; await testErzeugen(); S.keinScroll = true; render(); break;
@@ -1463,7 +1570,7 @@ document.addEventListener('click', async ev => {
       await DB.del('notes', S.notes.map(x => x.id));
       await DB.del('meta', ['startnotizen', 'rubriken']);
       S.rubriken = [...RUBRIKEN_START]; S.urls.clear();
-      setNotes(await startnotizenLaden()); S.sheet = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [] }; S.q = ''; ersetze('#/'); break;
+      setNotes(await startnotizenLaden()); S.sheet = null; S.filter = { rubriken: [], tags: [], mit: [], jahre: [], zeit: null }; S.q = ''; ersetze('#/'); break;
     }
     case 'tagok': notizMerken(n); n.tags = (n.tags || []).concat(v); await speichern(n); render(); break;
     case 'tagall': notizMerken(n); n.tags = (n.tags || []).concat(vorschlaege(n)); await speichern(n); render(); break;
